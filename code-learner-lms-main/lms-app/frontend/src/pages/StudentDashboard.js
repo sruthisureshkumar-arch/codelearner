@@ -1,6 +1,27 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import axios from 'axios';
 
+/* Minimal, safe markdown: ```code blocks```, `inline code`, **bold** (no innerHTML) */
+const renderInline = (text, keyBase) =>
+  text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).map((part, i) => {
+    if (/^`[^`]+`$/.test(part)) return <code key={keyBase + i} style={{ background: '#f1f3f5', padding: '1px 5px', borderRadius: 3, fontSize: '0.95em', color: '#c7254e' }}>{part.slice(1, -1)}</code>;
+    if (/^\*\*[^*]+\*\*$/.test(part)) return <strong key={keyBase + i}>{part.slice(2, -2)}</strong>;
+    return part;
+  });
+
+const MarkdownText = ({ text = '' }) => {
+  const blocks = String(text).split(/```[a-z]*\n?/i);
+  return (
+    <>
+      {blocks.map((chunk, i) =>
+        i % 2 === 1
+          ? <pre key={i} style={{ background: '#1e1e2e', color: '#cdd6f4', padding: '10px 14px', borderRadius: 6, fontSize: 12, overflowX: 'auto', margin: '8px 0' }}>{chunk.replace(/\n$/, '')}</pre>
+          : <span key={i} style={{ whiteSpace: 'pre-wrap' }}>{renderInline(chunk, `t${i}-`)}</span>
+      )}
+    </>
+  );
+};
+
 const DIFF_COLORS = {
   easy:   { bg: '#d4edda', color: '#155724' },
   medium: { bg: '#fff3cd', color: '#856404' },
@@ -422,7 +443,7 @@ const SessionExperience = ({ session, courseId, studentId, studentUsername, roll
                 </div>
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: 15, fontWeight: 500, color: '#333', marginBottom: 4 }}>{q.title}</div>
-                  <div style={{ fontSize: 13, color: '#666', marginBottom: 8, whiteSpace: 'pre-wrap' }}>{q.description}</div>
+                  <div style={{ fontSize: 13, color: '#666', marginBottom: 8 }}><MarkdownText text={q.description} /></div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 12, padding: '2px 10px', borderRadius: 12, fontWeight: 500, background: DIFF_COLORS[q.difficulty]?.bg || '#eee', color: DIFF_COLORS[q.difficulty]?.color || '#333' }}>{q.difficulty}</span>
                     {q.language && <span style={{ fontSize: 12, padding: '2px 10px', borderRadius: 12, fontWeight: 500, background: '#e8f0fb', color: '#0f6cbf' }}>{LANG_LABEL[q.language] || q.language}</span>}

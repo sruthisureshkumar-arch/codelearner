@@ -189,6 +189,60 @@ function runFlex(code, stdin = '') {
   });
 }
 
+// ── Local execution (no network) for common languages ──
+// Used before Judge0 so the app keeps working when the public Judge0 is down.
+// Set LOCAL_RUNNER=off in .env to always use Judge0. If a tool (sqlite3,
+// python3, node, cc, c++) is not installed, we silently fall back to Judge0.
+// NOTE: this runs student code directly on the host with only a time limit —
+// fine for a localhost demo; use a sandbox (self-hosted Judge0) for real exams.
+const LOCAL_ENABLED = process.env.LOCAL_RUNNER !== 'off';
+const LOCAL_LANGS   = ['sql', 'python', 'javascript', 'c', 'cpp'];
+
+function execLocal(cmd, args, { stdin = '', cwd, timeout = 10000 } = {}) {
+  return new Promise((resolve) => {
+    let stdout = '', stderr = '';
+    const proc = spawn(cmd, args, { cwd, timeout });
+    proc.stdout.on('data', d => { if (stdout.length < 1e6) stdout += d.toString(); });
+    proc.stderr.on('data', d => { if (stderr.length < 1e6) stderr += d.toString(); });
+    proc.stdin.on('error', () => {});
+    proc.stdin.write(stdin || '');
+    proc.stdin.end();
+    proc.on('error', err => resolve({ missing: err.code === 'ENOENT', spawnError: err.message }));
+    proc.on('close', (code, signal) => resolve({ code, signal, stdout, stderr }));
+  });
+}
+
+// Returns { output, error }, or null if the needed tool is not installed.
+async function runLocal(language, source, stdin = '') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run_'));
+  try {
+    let r;
+    if (language === 'sql') {
+      r = await execLocal('sqlite3', ['-batch', ':memory:'], { stdin: source, cwd: dir });
+    } else if (language === 'python') {
+      fs.writeFileSync(path.join(dir, 'main.py'), source);
+      r = await execLocal('python3', ['main.py'], { stdin, cwd: dir });
+    } else if (language === 'javascript') {
+      fs.writeFileSync(path.join(dir, 'main.js'), source);
+      r = await execLocal('node', ['main.js'], { stdin, cwd: dir });
+    } else if (language === 'c' || language === 'cpp') {
+      const file = language === 'c' ? 'main.c' : 'main.cpp';
+      fs.writeFileSync(path.join(dir, file), source);
+      const cc = await execLocal(language === 'c' ? 'cc' : 'c++', [file, '-o', 'main', '-lm'], { cwd: dir, timeout: 20000 });
+      if (cc.missing) return null;
+      if (cc.code !== 0) return { output: null, error: (cc.stderr || cc.spawnError || 'Compilation failed.').trim() };
+      r = await execLocal('./main', [], { stdin, cwd: dir });
+    }
+    if (!r || r.missing) return null;
+    if (r.spawnError) return { output: null, error: r.spawnError };
+    if (r.signal) return { output: null, error: `Program timed out or was killed (${r.signal}).` };
+    if (r.stderr && r.stderr.trim()) return { output: (r.stdout || '').trim() || null, error: r.stderr.trim() };
+    return { output: (r.stdout || '').trim(), error: null };
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+
 // Run code for a single test case via Judge0 (or SPIM for MIPS)
 async function runCode(language, code, stdin = '', appendSql = '') {
   // MIPS → run locally via SPIM
@@ -228,17 +282,42 @@ async function runCode(language, code, stdin = '', appendSql = '') {
     stdinValue = '';
   }
 
+  // Prefer local execution; falls through to Judge0 if the tool isn't installed
+  if (LOCAL_ENABLED && LOCAL_LANGS.includes(language)) {
+    try {
+      const local = await runLocal(language, sourceCode, stdinValue);
+      if (local) return local;
+    } catch (e) {
+      console.warn('Local runner failed, falling back to Judge0:', e.message);
+    }
+  }
+
   try {
-    const res = await axios.post(JUDGE0_URL, {
+    const payload = {
       source_code: sourceCode,
       language_id: langId,
       stdin:       stdinValue,
       cpu_time_limit: 5,
       memory_limit:   128000,
-    }, {
-      headers: { 'Content-Type': 'application/json' },
-      timeout: 15000,
-    });
+    };
+    const reqOpts = { headers: { 'Content-Type': 'application/json' }, timeout: 15000 };
+
+    // Retry on transient gateway errors (502/503/504) — the public Judge0 is flaky
+    let res;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await axios.post(JUDGE0_URL, payload, reqOpts);
+        break;
+      } catch (e) {
+        const st = e.response && e.response.status;
+        if (attempt < 2 && [502, 503, 504].includes(st)) {
+          console.warn(`Judge0 returned ${st}, retrying (${attempt + 1}/2)…`);
+          await new Promise(r => setTimeout(r, 700 * (attempt + 1)));
+          continue;
+        }
+        throw e;
+      }
+    }
 
     // Judge0 rate limit — don't silently fail with a 0 score
     if (res.status === 429) {
@@ -267,6 +346,10 @@ async function runCode(language, code, stdin = '', appendSql = '') {
     }
     if (err.code === 'ECONNABORTED') {
       return { output: null, error: 'Code execution timed out. Check your code for infinite loops.' };
+    }
+    if (err.response && [502, 503, 504].includes(err.response.status)) {
+      console.error(`Judge0 unavailable (${err.response.status}) at ${JUDGE0_URL}`);
+      return { output: null, error: 'The code execution service is temporarily unavailable. Please click Run again in a few seconds.' };
     }
     return { output: null, error: err.message };
   }

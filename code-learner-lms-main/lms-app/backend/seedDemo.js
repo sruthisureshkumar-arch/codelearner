@@ -414,7 +414,7 @@ const SESSION3_QUESTIONS = [
   {
     title: 'Find High-Scoring Students',
     description:
-`The \`students\` table has columns: \`id\` (integer), \`name\` (text), \`grade\` (integer).\n\nWrite a SELECT query to return the **name** and **grade** of all students whose grade is **above 80**, sorted by grade **descending**.\n\nExpected output format (pipe-separated, SQLite default):\n\`\`\`\nEve|95\nAlice|92\nCarol|88\n\`\`\`\n\nThe answer is shown — study it before trying other SQL questions.`,
+`The \`students\` table has columns: \`id\` (integer), \`name\` (text), \`grade\` (integer).\n\nWrite a SELECT query to return the **name** and **grade** of all students whose grade is **above 80**, sorted by grade **descending**.\n\nExpected output format (pipe-separated, SQLite default):\n\`\`\`\nEve|95\nAlice|92\nCarol|88\n\`\`\``,
     language: 'sql',
     difficulty: 'easy',
     driverPreCode: '',

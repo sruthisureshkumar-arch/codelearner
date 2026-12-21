@@ -61,6 +61,16 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'OK' });
 });
 
+// Serve the built frontend (single-port production mode).
+// Build it first: cd ../frontend && npm run build
+const nodePath = require('path');
+const nodeFs = require('fs');
+const buildDir = nodePath.join(__dirname, '../../frontend/build');
+if (nodeFs.existsSync(buildDir)) {
+  app.use(require('express').static(buildDir));
+  app.get(/^\/(?!api\/).*/, (req, res) => res.sendFile(nodePath.join(buildDir, 'index.html')));
+}
+
 // Start server
 const PORT = process.env.PORT || 5001;
 app.listen(PORT, () => {

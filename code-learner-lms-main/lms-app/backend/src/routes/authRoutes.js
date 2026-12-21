@@ -22,10 +22,14 @@ try {
   console.warn('Rate limiter: Redis not available, using in-memory store (not accurate in cluster mode)');
 }
 
-// Max 20 login attempts per IP per 15 minutes — prevents brute force
+// Max 300 FAILED login attempts per IP per 15 minutes — prevents brute force.
+// Successful logins are not counted, and the cap leaves headroom above the
+// number of in-flight requests, so a whole class behind one campus NAT/IP
+// can log in at the same time.
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 20,
+  max: 300,
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
   store: loginLimiterStore, // undefined = default memory store
