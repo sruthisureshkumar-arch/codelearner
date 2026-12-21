@@ -8,6 +8,15 @@ const testCaseSchema = new mongoose.Schema({
   isHidden: { type: Boolean, default: false },
 }, { _id: true });
 
+// Extra languages a question can also be solved in. The question's own
+// `language` stays the primary one and uses the top-level code fields below.
+const variantSchema = new mongoose.Schema({
+  language:        { type: String, required: true },
+  placeholderCode: { type: String, default: '' },
+  driverPreCode:   { type: String, default: '' },
+  driverPostCode:  { type: String, default: '' },
+}, { _id: false });
+
 const questionSchema = new mongoose.Schema(
   {
     title: { type: String, required: true },
@@ -17,6 +26,7 @@ const questionSchema = new mongoose.Schema(
     driverPostCode:  { type: String, default: '' },  // locked section shown below student code
     placeholderCode: { type: String, default: '' },  // student's editable starting code
     language: { type: String, default: '' },
+    variants: { type: [variantSchema], default: [] },   // additional allowed languages
     testCases: { type: [testCaseSchema], default: [] },
     isAnswerVisible: { type: Boolean, default: false },
     courseId: { type: String, required: true },

@@ -54,6 +54,20 @@ const PLACEHOLDERS = {
   flex:       '%option noyywrap\n%%\n/* match pattern  { action } */\n[a-zA-Z]+  { printf("WORD: %s\\n", yytext); }\n[0-9]+     { printf("NUM: %s\\n", yytext); }\n\\n         { /* skip newlines */ }\n.          { /* skip other chars */ }\n%%\nint main() {\n    yylex();\n    return 0;\n}',
 };
 
+/* Example hints for the locked driver code boxes — one per language (SQL has none) */
+const DRIVER_HINTS = {
+  c:          { pre: '#include <stdio.h>\nint main() {\n    int a, b;\n    scanf("%d %d", &a, &b);', post: '    return 0;\n}' },
+  cpp:        { pre: '#include <iostream>\nusing namespace std;\nint main() {\n    int a, b;\n    cin >> a >> b;', post: '    return 0;\n}' },
+  python:     { pre: 'a, b = map(int, input().split())', post: 'print(solve(a, b))' },
+  java:       { pre: 'import java.util.Scanner;\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);', post: '    }\n}' },
+  javascript: { pre: "const [a, b] = require('fs').readFileSync(0, 'utf8').trim().split(' ').map(Number);", post: 'console.log(solve(a, b));' },
+  csharp:     { pre: 'using System;\nclass Program {\n    static void Main() {', post: '    }\n}' },
+  ruby:       { pre: 'a, b = gets.split.map(&:to_i)', post: 'puts solve(a, b)' },
+  mips:       { pre: '.data\n.text\nmain:', post: '    li $v0, 10\n    syscall' },
+  flex:       { pre: '%option noyywrap', post: '%%\nint main() { yylex(); return 0; }' },
+};
+const driverHint = (lang, which) => DRIVER_HINTS[lang]?.[which] ? `e.g. ${DRIVER_HINTS[lang][which]}` : 'e.g. code that runs before/after the student\'s code';
+
 /* ── Roll number sort (mirrors backend) ── */
 function compareRollNumbers(a = '', b = '') {
   if (!a && !b) return 0;
@@ -262,10 +276,10 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
   const [preCode, setPreCode]             = useState(q.driverPreCode  || '');
   const [postCode, setPostCode]           = useState(q.driverPostCode || '');
   const [language, setLanguage]           = useState(q.language || 'mips');
+  const [variants, setVariants]           = useState(q.variants || []); // extra allowed languages
   const [testCases, setTestCases]         = useState(q.testCases || []);
   const [hideTests, setHideTests]         = useState(!!q.hideTestCases);
   const [saving, setSaving]               = useState(false);
-  const [aiLoading, setAiLoading]         = useState(false);
 
   const saveAnswer = async () => {
     if (!answerDraft.trim()) return;
@@ -280,10 +294,22 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
   const savePlaceholder = async () => {
     setSaving(true);
     try {
-      const res = await axios.put(`/api/questions/${q._id}`, { placeholderCode: placeholder, driverPreCode: preCode, driverPostCode: postCode, language });
+      // The primary language can't also be an extra variant
+      const isSql = language === 'sql';
+      const cleanVariants = isSql ? [] : variants.filter(v => v.language !== language);
+      const res = await axios.put(`/api/questions/${q._id}`, { placeholderCode: placeholder, driverPreCode: isSql ? '' : preCode, driverPostCode: isSql ? '' : postCode, language, variants: cleanVariants });
+      if (isSql) { setPreCode(''); setPostCode(''); }
+      setVariants(res.data.variants || []);
       onUpdate({ ...q, ...res.data });
-    } catch(e){ console.error(e); } finally { setSaving(false); }
+    } catch(e){ console.error(e); alert('Save failed: ' + (e.response?.data?.error || e.message)); } finally { setSaving(false); }
   };
+
+  // Extra-language helpers
+  const hasVariant    = (l) => variants.some(v => v.language === l);
+  const toggleVariant = (l) => setVariants(vs => vs.some(v => v.language === l)
+    ? vs.filter(v => v.language !== l)
+    : [...vs, { language: l, placeholderCode: PLACEHOLDERS[l] || '', driverPreCode: '', driverPostCode: '' }]);
+  const editVariant   = (l, field, val) => setVariants(vs => vs.map(v => v.language === l ? { ...v, [field]: val } : v));
 
   const saveTestCases = async () => {
     setSaving(true);
@@ -291,21 +317,6 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
       const res = await axios.put(`/api/questions/${q._id}`, { testCases, hideTestCases: hideTests });
       onUpdate({ ...q, ...res.data });
     } catch(e){ console.error(e); } finally { setSaving(false); }
-  };
-
-  const generateAI = async () => {
-    setAiLoading(true);
-    try {
-      const res = await axios.post(`/api/questions/${q._id}/generate-placeholder`, { language });
-      const { driverPreCode: pre = '', placeholderCode: ph = '', driverPostCode: post = '', usedFallback } = res.data;
-      setPreCode(pre);
-      setPlaceholder(ph);
-      setPostCode(post);
-      onUpdate({ ...q, driverPreCode: pre, placeholderCode: ph, driverPostCode: post, language });
-      if (usedFallback) {
-        alert('Ollama is not running — inserted a starter template instead.\n\nTo enable AI generation: run "ollama serve" in your terminal, then make sure the model is pulled:\n  ollama pull qwen2.5-coder:1.5b');
-      }
-    } catch(e){ console.error(e); alert('AI generation failed: ' + (e.response?.data?.error || e.message)); } finally { setAiLoading(false); }
   };
 
   const tabBtn = (id, label) => (
@@ -328,7 +339,7 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
           <div style={{ fontSize: 13, color: '#666', marginBottom: 8 }}>{q.description}</div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 12, padding: '2px 10px', borderRadius: 12, fontWeight: 500, background: DIFF_COLORS[q.difficulty]?.bg, color: DIFF_COLORS[q.difficulty]?.color }}>{q.difficulty}</span>
-            <span style={{ fontSize: 12, padding: '2px 10px', borderRadius: 12, fontWeight: 500, background: '#e8f0fb', color: '#0f6cbf' }}>{LANGUAGES.find(l => l.value === q.language)?.label || q.language}</span>
+            <span style={{ fontSize: 12, padding: '2px 10px', borderRadius: 12, fontWeight: 500, background: '#e8f0fb', color: '#0f6cbf' }}>{LANGUAGES.find(l => l.value === q.language)?.label || q.language}{(q.variants || []).length > 0 ? ` +${q.variants.length}` : ''}</span>
             {q.hideTestCases && <span style={{ fontSize: 12, padding: '2px 10px', borderRadius: 12, fontWeight: 500, background: '#fff3cd', color: '#856404' }}>Test cases hidden</span>}
           </div>
         </div>
@@ -343,6 +354,17 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
             style={{ ...s.btnGray, padding: '4px 10px', fontSize: 12 }}
             title="Duplicate this question"
           >⧉ Copy</button>
+          <button
+            onClick={async () => {
+              try {
+                const res = await axios.put(`/api/questions/${q._id}`, { inPool: !q.inPool });
+                onUpdate({ ...q, ...res.data });
+              } catch(e) { alert('Could not update the pool: ' + (e.response?.data?.error || e.message)); }
+            }}
+            style={{ ...s.btnGray, padding: '4px 10px', fontSize: 12, ...(q.inPool ? { background: '#e8f0fb', color: '#0f6cbf', borderColor: '#9ec0e8' } : {}) }}
+            title={q.inPool ? 'This question is in the question pool — click to remove it from the pool' : 'Add this question to the question pool so it can be reused in other sessions'}
+            aria-pressed={!!q.inPool}
+          >{q.inPool ? '📦 In pool ✓' : '📦 Add to pool'}</button>
           {onRemove && (
             <button onClick={() => { if(window.confirm('Remove this question from the session?')) onRemove(q._id); }} style={{ ...s.btnRed, padding: '4px 10px', fontSize: 12 }}>Remove</button>
           )}
@@ -385,38 +407,75 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
           {/* Language selector */}
           <div style={{ marginBottom: 14 }}>
             <label style={s.label}>Programming language</label>
-            <select value={language} onChange={e => { setLanguage(e.target.value); if (!placeholder.trim()) setPlaceholder(PLACEHOLDERS[e.target.value] || ''); }} style={{ ...s.input, width: 220 }}>
+            <select value={language} onChange={e => {
+              const nl = e.target.value;
+              setLanguage(nl);
+              if (!placeholder.trim()) setPlaceholder(PLACEHOLDERS[nl] || '');
+              if (nl === 'sql') { setPreCode(''); setPostCode(''); setVariants([]); } // SQL has no driver code or extra languages
+            }} style={{ ...s.input, width: 220 }}>
               {LANGUAGES.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}
             </select>
           </div>
 
           {/* How it works note */}
           <div style={{ background: '#f0f4ff', border: '1px solid #c5d5f5', borderRadius: 4, padding: '8px 12px', fontSize: 12, color: '#555', marginBottom: 14 }}>
-            💡 Students see a split editor — <strong>Pre-code</strong> and <strong>Post-code</strong> are locked (like LeetCode driver code). Only the <strong>Student code</strong> section is editable.
+            {language === 'sql'
+              ? <>💡 SQL questions have no driver code. Students write only the query; the table setup (<code>CREATE TABLE</code> / <code>INSERT</code>) comes from the <strong>Test cases</strong> tab.</>
+              : <>💡 Students see a split editor — <strong>Pre-code</strong> and <strong>Post-code</strong> are locked (like LeetCode driver code). Only the <strong>Student code</strong> section is editable.</>}
           </div>
 
-          {/* Pre-code (locked) */}
+          {/* Pre-code (locked) — not for SQL */}
+          {language !== 'sql' && (
           <div style={{ marginBottom: 10 }}>
             <label htmlFor={`pre-code-${q._id}`} style={{ ...s.label, color: '#666' }}>🔒 Pre-code <span style={{ fontWeight: 400, color: '#888' }}>(locked — shown above student's editor)</span></label>
-            <textarea id={`pre-code-${q._id}`} value={preCode} onChange={e => setPreCode(e.target.value)} style={{ ...s.input, ...s.mono, height: 100, resize: 'vertical', background: '#f0f0f0', color: '#555' }} placeholder={`e.g. #include <stdio.h>\nint main() {\n    int a, b;\n    scanf("%d %d", &a, &b);`} />
+            <textarea id={`pre-code-${q._id}`} value={preCode} onChange={e => setPreCode(e.target.value)} style={{ ...s.input, ...s.mono, height: 100, resize: 'vertical', background: '#f0f0f0', color: '#555' }} placeholder={driverHint(language, 'pre')} />
           </div>
+          )}
 
           {/* Student placeholder code */}
           <div style={{ marginBottom: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+            <div style={{ marginBottom: 5 }}>
               <label htmlFor={`student-code-${q._id}`} style={{ ...s.label, marginBottom: 0 }}>✏️ Student code <span style={{ fontWeight: 400, color: '#888' }}>(editable — student's starting point)</span></label>
-              <button onClick={generateAI} disabled={aiLoading} style={{ ...s.btnGray, padding: '4px 10px', fontSize: 12 }} aria-label="Generate starter code with AI">
-                {aiLoading ? '⏳ Generating…' : '✨ Generate with AI'}
-              </button>
             </div>
             <textarea id={`student-code-${q._id}`} value={placeholder} onChange={e => setPlaceholder(e.target.value)} style={{ ...s.input, ...s.mono, height: 120, resize: 'vertical' }} placeholder={PLACEHOLDERS[language] || '// starter code'} />
           </div>
 
-          {/* Post-code (locked) */}
+          {/* Post-code (locked) — not for SQL */}
+          {language !== 'sql' && (
           <div style={{ marginBottom: 14 }}>
             <label htmlFor={`post-code-${q._id}`} style={{ ...s.label, color: '#666' }}>🔒 Post-code <span style={{ fontWeight: 400, color: '#888' }}>(locked — shown below student's editor)</span></label>
-            <textarea id={`post-code-${q._id}`} value={postCode} onChange={e => setPostCode(e.target.value)} style={{ ...s.input, ...s.mono, height: 80, resize: 'vertical', background: '#f0f0f0', color: '#555' }} placeholder={`e.g.     return 0;\n}`} />
+            <textarea id={`post-code-${q._id}`} value={postCode} onChange={e => setPostCode(e.target.value)} style={{ ...s.input, ...s.mono, height: 80, resize: 'vertical', background: '#f0f0f0', color: '#555' }} placeholder={driverHint(language, 'post')} />
           </div>
+          )}
+
+          {/* Additional languages (not for SQL — its test cases are SQL-specific) */}
+          {language !== 'sql' && (
+            <fieldset style={{ border: '1px solid #dee2e6', borderRadius: 6, padding: '12px 14px', margin: '0 0 16px' }}>
+              <legend style={{ ...s.label, padding: '0 6px', marginBottom: 0 }}>🌐 Also allow solving in…</legend>
+              <div style={{ fontSize: 12, color: '#666', marginBottom: 10 }}>
+                Tick extra languages students may choose. Test cases are shared, so use stdin/stdout. Give each language its own starter and driver code.
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', marginBottom: variants.length ? 12 : 0 }}>
+                {LANGUAGES.filter(l => l.value !== language && l.value !== 'sql').map(l => (
+                  <label key={l.value} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={hasVariant(l.value)} onChange={() => toggleVariant(l.value)} />
+                    {l.label}
+                  </label>
+                ))}
+              </div>
+              {variants.filter(v => v.language !== language).map(v => (
+                <div key={v.language} style={{ border: '1px solid #e3e6ea', borderRadius: 6, padding: 10, marginBottom: 10, background: '#fafbfc' }}>
+                  <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8, color: '#0f6cbf' }}>{LANGUAGES.find(l => l.value === v.language)?.label || v.language}</div>
+                  <label htmlFor={`v-pre-${q._id}-${v.language}`} style={{ ...s.label, color: '#666' }}>🔒 Pre-code</label>
+                  <textarea id={`v-pre-${q._id}-${v.language}`} value={v.driverPreCode} onChange={e => editVariant(v.language, 'driverPreCode', e.target.value)} style={{ ...s.input, ...s.mono, height: 70, resize: 'vertical', background: '#f0f0f0', color: '#555', marginBottom: 8 }} />
+                  <label htmlFor={`v-stu-${q._id}-${v.language}`} style={s.label}>✏️ Student code</label>
+                  <textarea id={`v-stu-${q._id}-${v.language}`} value={v.placeholderCode} onChange={e => editVariant(v.language, 'placeholderCode', e.target.value)} style={{ ...s.input, ...s.mono, height: 90, resize: 'vertical', marginBottom: 8 }} />
+                  <label htmlFor={`v-post-${q._id}-${v.language}`} style={{ ...s.label, color: '#666' }}>🔒 Post-code</label>
+                  <textarea id={`v-post-${q._id}-${v.language}`} value={v.driverPostCode} onChange={e => editVariant(v.language, 'driverPostCode', e.target.value)} style={{ ...s.input, ...s.mono, height: 60, resize: 'vertical', background: '#f0f0f0', color: '#555' }} />
+                </div>
+              ))}
+            </fieldset>
+          )}
 
           <button onClick={savePlaceholder} disabled={saving} style={s.btnBlue}>{saving ? 'Saving…' : 'Save'}</button>
         </div>
@@ -968,9 +1027,9 @@ const QuestionPoolView = ({ courseId, sessions }) => {
               <input value={form.topic} onChange={e => setForm({ ...form, topic: e.target.value })} style={s.input} placeholder="e.g. Arrays" list="pool-topics" />
               <datalist id="pool-topics">{allTopics.map(t => <option key={t} value={t} />)}</datalist>
             </div>
-            <div style={{ marginBottom: 10 }}><label style={s.label}>🔒 Pre-code</label><textarea value={form.driverPreCode} onChange={e => setForm({ ...form, driverPreCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 70, resize: 'vertical', background: '#f0f0f0' }} /></div>
+            {form.language !== 'sql' && <div style={{ marginBottom: 10 }}><label style={s.label}>🔒 Pre-code</label><textarea value={form.driverPreCode} onChange={e => setForm({ ...form, driverPreCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 70, resize: 'vertical', background: '#f0f0f0' }} placeholder={driverHint(form.language, 'pre')} /></div>}
             <div style={{ marginBottom: 10 }}><label style={s.label}>✏️ Student code</label><textarea value={form.placeholderCode} onChange={e => setForm({ ...form, placeholderCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 90, resize: 'vertical' }} /></div>
-            <div style={{ marginBottom: 16 }}><label style={s.label}>🔒 Post-code</label><textarea value={form.driverPostCode} onChange={e => setForm({ ...form, driverPostCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 60, resize: 'vertical', background: '#f0f0f0' }} /></div>
+            {form.language !== 'sql' ? <div style={{ marginBottom: 16 }}><label style={s.label}>🔒 Post-code</label><textarea value={form.driverPostCode} onChange={e => setForm({ ...form, driverPostCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 60, resize: 'vertical', background: '#f0f0f0' }} placeholder={driverHint(form.language, 'post')} /></div> : <div style={{ marginBottom: 16, fontSize: 12, color: '#666' }}>💡 SQL has no driver code — table setup comes from the test cases.</div>}
             <button type="submit" disabled={saving} style={s.btnBlue}>{saving ? 'Saving…' : 'Add to pool'}</button>
           </form>
         </div>
@@ -1221,18 +1280,22 @@ const AddQuestionForm = ({ sessionId, courseId, onAdded, onCancel }) => {
         <div style={{ background: '#f0f4ff', border: '1px solid #c5d5f5', borderRadius: 4, padding: '8px 12px', fontSize: 12, color: '#555', marginBottom: 10 }}>
           💡 Pre-code and Post-code are locked for students (like LeetCode driver code). Only the student code section is editable.
         </div>
+        {form.language !== 'sql' && (
         <div style={{ marginBottom: 10 }}>
           <label style={s.label}>🔒 Pre-code <span style={{ fontWeight: 400, color: '#888' }}>(locked, shown above editor)</span></label>
-          <textarea value={form.driverPreCode} onChange={e => setForm({ ...form, driverPreCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 80, resize: 'vertical', background: '#f0f0f0', color: '#555' }} placeholder="e.g. headers, main() opening, input reading..." />
+          <textarea value={form.driverPreCode} onChange={e => setForm({ ...form, driverPreCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 80, resize: 'vertical', background: '#f0f0f0', color: '#555' }} placeholder={driverHint(form.language, 'pre')} />
         </div>
+        )}
         <div style={{ marginBottom: 10 }}>
           <label style={s.label}>✏️ Student code <span style={{ fontWeight: 400, color: '#888' }}>(editable starting point)</span></label>
           <textarea value={form.placeholderCode} onChange={e => setForm({ ...form, placeholderCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 100, resize: 'vertical' }} />
         </div>
+        {form.language !== 'sql' && (
         <div style={{ marginBottom: 12 }}>
           <label style={s.label}>🔒 Post-code <span style={{ fontWeight: 400, color: '#888' }}>(locked, shown below editor)</span></label>
-          <textarea value={form.driverPostCode} onChange={e => setForm({ ...form, driverPostCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 60, resize: 'vertical', background: '#f0f0f0', color: '#555' }} placeholder="e.g. closing braces, return 0; }" />
+          <textarea value={form.driverPostCode} onChange={e => setForm({ ...form, driverPostCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 60, resize: 'vertical', background: '#f0f0f0', color: '#555' }} placeholder={driverHint(form.language, 'post')} />
         </div>
+        )}
         <div style={{ marginBottom: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
             <label style={{ ...s.label, marginBottom: 0 }}>Test cases</label>
@@ -1415,7 +1478,7 @@ const SessionsView = ({ courseId, user }) => {
   const [showCreate, setShowCreate]   = useState(false);
   const [activeSession, setActiveSession] = useState(null);
   const [liveCounts, setLiveCounts]   = useState({}); // { sessionId: count }
-  const [form, setForm] = useState({ name: '', description: '', isTimed: false, durationMinutes: 30 });
+  const [form, setForm] = useState({ name: '', description: '', isTimed: false, durationMinutes: 30, password: '', questionsPerStudent: 0 });
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(null);
 
@@ -1456,10 +1519,39 @@ const SessionsView = ({ courseId, user }) => {
     try {
       const res = await axios.post('/api/sessions', { ...form, courseId, createdBy: user?.username || 'teacher' });
       setSessions([res.data, ...sessions]);
-      setForm({ name: '', description: '', isTimed: false, durationMinutes: 30 });
+      setForm({ name: '', description: '', isTimed: false, durationMinutes: 30, password: '', questionsPerStudent: 0 });
       setShowCreate(false);
-    } catch(e) { console.error(e); }
+    } catch(e) { console.error(e); alert(e.response?.data?.error || 'Failed to create session.'); }
     finally { setSaving(false); }
+  };
+
+  // Random subset: how many of the session's questions each student gets (0 = all)
+  const editPerStudent = async (sess) => {
+    const total = sess.questions?.length || 0;
+    const input = window.prompt(
+      `Questions per student (0 = everyone gets all ${total}).\nEach student gets their own random set from this session's ${total} questions.`,
+      String(sess.questionsPerStudent || 0)
+    );
+    if (input === null) return;
+    const n = parseInt(input, 10);
+    if (Number.isNaN(n) || n < 0) { alert('Enter a whole number, 0 or more.'); return; }
+    try {
+      const res = await axios.put(`/api/sessions/${sess._id}`, { questionsPerStudent: n });
+      setSessions(sessions.map(x => x._id === sess._id ? { ...x, questionsPerStudent: res.data.questionsPerStudent } : x));
+    } catch(e) { alert(e.response?.data?.error || 'Failed to update.'); }
+  };
+
+  // Set, change or remove a session's password ('' = remove)
+  const editPassword = async (sess) => {
+    const input = window.prompt(
+      'Session password (min 4 characters).\nStudents must enter it to open this session.\nLeave empty to remove the password.',
+      sess.accessPassword || ''
+    );
+    if (input === null) return; // cancelled
+    try {
+      const res = await axios.put(`/api/sessions/${sess._id}`, { password: input });
+      setSessions(sessions.map(s => s._id === sess._id ? { ...s, hasPassword: res.data.hasPassword, accessPassword: res.data.accessPassword } : s));
+    } catch(e) { alert(e.response?.data?.error || 'Failed to update password.'); }
   };
 
   const handleDelete = async (sess) => {
@@ -1513,6 +1605,14 @@ const SessionsView = ({ courseId, user }) => {
           <form onSubmit={handleCreate} style={{ padding: 20 }}>
             <div style={{ marginBottom: 14 }}><label style={s.label}>Session name</label><input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} style={s.input} placeholder="e.g. Lab 1 – Arrays" required /></div>
             <div style={{ marginBottom: 14 }}><label style={s.label}>Description <span style={{ color: '#888', fontWeight: 400 }}>(optional)</span></label><textarea value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} style={{ ...s.input, height: 70, resize: 'vertical' }} /></div>
+            <div style={{ marginBottom: 14 }}>
+              <label htmlFor="session-per-student" style={s.label}>Questions per student <span style={{ color: '#888', fontWeight: 400 }}>(0 = everyone gets all questions; N = each student gets their own random N)</span></label>
+              <input id="session-per-student" type="number" min={0} value={form.questionsPerStudent} onChange={e => setForm({ ...form, questionsPerStudent: Math.max(0, parseInt(e.target.value, 10) || 0) })} style={{ ...s.input, width: 120 }} />
+            </div>
+            <div style={{ marginBottom: 14 }}>
+              <label htmlFor="session-password" style={s.label}>Session password <span style={{ color: '#888', fontWeight: 400 }}>(optional — students must enter it to open the session)</span></label>
+              <input id="session-password" type="text" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} style={s.input} placeholder="Leave blank for no password (min 4 characters)" autoComplete="off" />
+            </div>
 
             {/* Timed toggle */}
             <div style={{ marginBottom: 14, display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -1557,6 +1657,12 @@ const SessionsView = ({ courseId, user }) => {
                     {sess.isTimed && (
                       <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, background: '#fff3cd', color: '#856404', fontWeight: 500 }}>⏱ {sess.durationMinutes} min</span>
                     )}
+                    {sess.hasPassword && (
+                      <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, background: '#e2e3f3', color: '#2d2f6b', fontWeight: 500 }}>🔒 Password: <code>{sess.accessPassword}</code></span>
+                    )}
+                    {sess.questionsPerStudent > 0 && (
+                      <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, background: '#e6f4ea', color: '#1e6b34', fontWeight: 500 }}>🎲 {sess.questionsPerStudent} random per student</span>
+                    )}
                     {sess.isActive && liveCounts[sess._id] !== undefined && (
                       <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, background: '#d4edda', color: '#155724', fontWeight: 500 }}>
                         🟢 {liveCounts[sess._id]} submitting
@@ -1574,6 +1680,8 @@ const SessionsView = ({ courseId, user }) => {
                       {sess.isActive ? 'Active' : 'Inactive'}
                     </span>
                   </label>
+                  <button onClick={() => editPerStudent(sess)} style={s.btnGray} aria-label={`Set random questions per student for ${sess.name}`} title="Give each student their own random subset of questions">🎲 Random</button>
+                  <button onClick={() => editPassword(sess)} style={s.btnGray} aria-label={`${sess.hasPassword ? 'Change' : 'Set'} password for ${sess.name}`}>{sess.hasPassword ? '🔒 Password' : '🔓 Set password'}</button>
                   <button onClick={() => openSession(sess)} style={s.btnBlue}>Open →</button>
                   <button onClick={() => handleDelete(sess)} disabled={deleting === sess._id} style={s.btnRed}>{deleting === sess._id ? '…' : 'Delete'}</button>
                 </div>

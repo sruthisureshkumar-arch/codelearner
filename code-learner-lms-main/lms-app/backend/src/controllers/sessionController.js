@@ -2,6 +2,47 @@ const Session  = require('../models/Session');
 const Question = require('../models/Question');
 const Submission = require('../models/Submission');
 
+const crypto = require('crypto');
+
+const MIN_SESSION_PW = 4;
+
+// Deterministic shuffle: same seed -> same order (mulberry32 PRNG)
+function seededShuffle(arr, seedStr) {
+  let a = crypto.createHash('sha256').update(seedStr).digest().readUInt32LE(0);
+  const rand = () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const out = [...arr];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+// The questions THIS student gets. questionsPerStudent = 0 (or >= total) means all.
+// The pick depends only on (session id, username), so it is different for each
+// student but identical every time the same student reloads.
+function assignedQuestions(session, username) {
+  const qs = session.questions || [];
+  const n = session.questionsPerStudent || 0;
+  if (!n || n >= qs.length) return qs;
+  return seededShuffle(qs, `${session._id}:${String(username || '').toLowerCase()}`).slice(0, n);
+}
+
+// Students must never see the plaintext password; they also get how many
+// questions they will be given
+const forStudent = (session) => {
+  const obj = session.toJSON();
+  delete obj.accessPassword;
+  const total = (obj.questions || []).length;
+  obj.assignedCount = obj.questionsPerStudent > 0 ? Math.min(obj.questionsPerStudent, total) : total;
+  return obj;
+};
+
 // GET /api/sessions/course/:courseId
 exports.getSessions = async (req, res) => {
   try {
@@ -9,42 +50,77 @@ exports.getSessions = async (req, res) => {
     const filter = { courseId: req.params.courseId };
     if (!isTeacher) filter.isActive = true;
     const sessions = await Session.find(filter).sort({ createdAt: -1 });
-    res.json(sessions);
+    res.json(isTeacher ? sessions : sessions.map(forStudent));
   } catch (e) { res.status(500).json({ error: e.message }); }
 };
 
 // GET /api/sessions/:id  (with populated questions)
+// Students must send the session password (if one is set) in the
+// X-Session-Password header. We use 403, not 401, so the app's global
+// "401 = logged out" handler is not triggered.
 exports.getSession = async (req, res) => {
   try {
     const session = await Session.findById(req.params.id).populate('questions');
     if (!session) return res.status(404).json({ error: 'Session not found.' });
-    res.json(session);
+    if (req.user.role === 'teacher') return res.json(session);
+
+    if (session.passwordHash) {
+      const supplied = req.get('X-Session-Password');
+      if (!supplied) {
+        return res.status(403).json({ error: 'This session is password protected.', passwordRequired: true });
+      }
+      if (!(await session.comparePassword(supplied))) {
+        return res.status(403).json({ error: 'Incorrect session password.', passwordRequired: true });
+      }
+    }
+    const obj = forStudent(session);
+    obj.questions = assignedQuestions(obj, req.user.username);
+    res.json(obj);
   } catch (e) { res.status(500).json({ error: e.message }); }
 };
 
 // POST /api/sessions  (teacher only)
 exports.createSession = async (req, res) => {
   try {
-    const { name, description, courseId, isTimed, durationMinutes } = req.body;
+    const { name, description, courseId, isTimed, durationMinutes, password, questionsPerStudent } = req.body;
     if (!name || !courseId) return res.status(400).json({ error: 'name and courseId are required.' });
+    const pw = typeof password === 'string' ? password.trim() : '';
+    if (pw && pw.length < MIN_SESSION_PW) {
+      return res.status(400).json({ error: `Session password must be at least ${MIN_SESSION_PW} characters (or leave it blank).` });
+    }
     const session = await Session.create({
       name, description, courseId,
       createdBy: req.user.username,
       isTimed:         !!isTimed,
       durationMinutes: durationMinutes || 30,
       questions: [],
+      questionsPerStudent: Math.max(0, parseInt(questionsPerStudent, 10) || 0),
+      passwordHash:   pw,   // hashed by pre-save hook
+      accessPassword: pw,   // plaintext for teacher display
     });
     res.status(201).json(session);
   } catch (e) { res.status(500).json({ error: e.message }); }
 };
 
 // PUT /api/sessions/:id  (teacher only)
+// password: omit = unchanged, '' = remove password, 'abcd' = set/replace
 exports.updateSession = async (req, res) => {
   try {
     const session = await Session.findById(req.params.id);
     if (!session) return res.status(404).json({ error: 'Not found.' });
     const fields = ['name', 'description', 'isTimed', 'durationMinutes', 'isActive', 'questions'];
     fields.forEach(f => { if (req.body[f] !== undefined) session[f] = req.body[f]; });
+    if (req.body.questionsPerStudent !== undefined) {
+      session.questionsPerStudent = Math.max(0, parseInt(req.body.questionsPerStudent, 10) || 0);
+    }
+    if (req.body.password !== undefined) {
+      const pw = String(req.body.password).trim();
+      if (pw && pw.length < MIN_SESSION_PW) {
+        return res.status(400).json({ error: `Session password must be at least ${MIN_SESSION_PW} characters.` });
+      }
+      session.passwordHash   = pw;
+      session.accessPassword = pw;
+    }
     const saved = await session.save();
     res.json(saved);
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -181,8 +257,10 @@ exports.autoSubmit = async (req, res) => {
     const session = await Session.findById(req.params.id).populate('questions');
     if (!session) return res.status(404).json({ error: 'Not found.' });
 
+    // Only the questions this student was actually given (random subset sessions)
     const attemptedSet = new Set(attempted || []);
-    const unattempted = session.questions.filter(q => !attemptedSet.has(q._id.toString()));
+    const mine = assignedQuestions(session, req.user.username);
+    const unattempted = mine.filter(q => !attemptedSet.has(q._id.toString()));
 
     for (const q of unattempted) {
       await Submission.create({

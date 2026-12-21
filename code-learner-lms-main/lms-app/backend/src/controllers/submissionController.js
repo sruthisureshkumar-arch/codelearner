@@ -387,9 +387,22 @@ exports.submitCode = async (req, res) => {
       }
     }
 
-    // Combine driver pre-code + student code + driver post-code (LeetCode-style)
-    const pre  = (question.driverPreCode  || '').trim();
-    const post = (question.driverPostCode || '').trim();
+    // Which languages may this question be solved in?
+    // Primary language + any extra variants. Legacy questions with no language
+    // set accept anything.
+    const variant = (question.variants || []).find(v => v.language === language);
+    if (question.language && language !== question.language && !variant) {
+      const allowed = [question.language, ...(question.variants || []).map(v => v.language)];
+      return res.status(400).json({ error: `This question can only be solved in: ${allowed.join(', ')}.` });
+    }
+
+    // Combine driver pre-code + student code + driver post-code (LeetCode-style).
+    // Use the language-specific driver code when solving in an extra language.
+    const useVariant = variant && language !== question.language;
+    // SQL never uses driver code (table setup comes from the test cases).
+    const noDriver = language === 'sql';
+    const pre  = noDriver ? '' : ((useVariant ? variant.driverPreCode  : question.driverPreCode)  || '').trim();
+    const post = noDriver ? '' : ((useVariant ? variant.driverPostCode : question.driverPostCode) || '').trim();
     if (pre || post) {
       code = [pre, code, post].filter(Boolean).join('\n');
     }

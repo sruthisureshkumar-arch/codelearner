@@ -68,6 +68,7 @@ const s = {
   mono:    { fontFamily: 'SFMono-Regular, Consolas, monospace', fontSize: 12 },
   btnBlue: { padding: '7px 16px', background: '#0f6cbf', color: '#fff', border: 'none', borderRadius: 4, fontSize: 13, fontWeight: 500, cursor: 'pointer' },
   btnGray: { padding: '7px 16px', background: '#fff', color: '#333', border: '1px solid #ced4da', borderRadius: 4, fontSize: 13, cursor: 'pointer' },
+  label:   { display: 'block', fontSize: 13, fontWeight: 500, color: '#333', marginBottom: 5 },
 };
 
 /* ── SQL schema reference panel ── */
@@ -97,14 +98,36 @@ const SqlSchemaPanel = ({ setupSql }) => {
 
 /* ── Per-question code editor ── */
 const CodeEditor = ({ question, studentId, studentUsername, courseId, hideTestCases: forceHide, onAttempted }) => {
-  const lsKey = `code_draft_${question._id}`;
   const sqlStarter = '-- Write your SQL query here\n';
-  const defaultCode = question.language === 'sql' ? sqlStarter : (question.placeholderCode || PLACEHOLDERS[question.language] || '');
-  const [lang, setLang]         = useState(question.language || '');
-  const [code, setCode]         = useState(() => {
-    try { return localStorage.getItem(lsKey) || defaultCode; }
-    catch { return defaultCode; }
-  });
+  const primaryLang = question.language || '';
+  const variants    = question.variants || [];
+  // Languages this question may be solved in (legacy questions with no language allow all)
+  const allowedLangs = primaryLang ? [primaryLang, ...variants.map(v => v.language)] : LANGUAGES.map(l => l.value);
+
+  // Starter + driver code for a language: primary uses the question's own fields
+  const configFor = (l) => {
+    const v = l !== primaryLang ? variants.find(x => x.language === l) : null;
+    const base = v || question;
+    // SQL has no driver code — never show leftover pre/post code for it
+    return l === 'sql' ? { ...base, driverPreCode: '', driverPostCode: '' } : base;
+  };
+  // Primary language keeps the original draft key so existing drafts survive
+  const keyFor = (l) => (!l || l === primaryLang) ? `code_draft_${question._id}` : `code_draft_${question._id}_${l}`;
+  const starterFor = (l) => l === 'sql' ? sqlStarter : (configFor(l).placeholderCode || PLACEHOLDERS[l] || '');
+  const loadDraft = (l) => {
+    try { return localStorage.getItem(keyFor(l)) || starterFor(l); }
+    catch { return starterFor(l); }
+  };
+
+  const [lang, setLang]         = useState(primaryLang);
+  const lsKey = keyFor(lang);
+  const cfg = configFor(lang);
+  const defaultCode = starterFor(lang);
+  const [code, setCode]         = useState(() => loadDraft(primaryLang));
+  // Switch language: swap in that language's saved draft (or its starter code).
+  // Both states are set together so the auto-save below never writes the old
+  // language's code under the new language's key.
+  const changeLang = (l) => { setLang(l); setCode(loadDraft(l)); setResult(null); };
   const [running, setRunning]   = useState(false);
   const [result, setResult]     = useState(null);
   const [revealed, setRevealed] = useState(false);
@@ -148,10 +171,13 @@ const CodeEditor = ({ question, studentId, studentUsername, courseId, hideTestCa
         <span style={{ fontSize: 12, fontWeight: 600, color: '#555', textTransform: 'uppercase', letterSpacing: 0.5 }}>Your code</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <label htmlFor={`lang-select-${question._id}`} style={{ fontSize: 12, color: '#555' }}>Language:</label>
-          <select id={`lang-select-${question._id}`} value={lang} onChange={e => setLang(e.target.value)} style={{ ...s.input, width: 170, padding: '4px 8px', fontSize: 12 }}>
-            <option value="">— Choose —</option>
-            {LANGUAGES.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}
+          <select id={`lang-select-${question._id}`} value={lang} onChange={e => changeLang(e.target.value)} style={{ ...s.input, width: 170, padding: '4px 8px', fontSize: 12 }}>
+            {!primaryLang && <option value="">— Choose —</option>}
+            {allowedLangs.map(v => <option key={v} value={v}>{LANG_LABEL[v] || v}</option>)}
           </select>
+          {allowedLangs.length > 1 && primaryLang && (
+            <span style={{ fontSize: 11, color: '#555' }}>{allowedLangs.length} languages allowed</span>
+          )}
           {attemptsLeft !== null && (
             <span role="status" style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, background: attemptsLeft > 0 ? '#fff3cd' : '#f8d7da', color: attemptsLeft > 0 ? '#856404' : '#721c24', fontWeight: 600 }}>
               {attemptsLeft > 0 ? `${attemptsLeft} attempt${attemptsLeft !== 1 ? 's' : ''} left` : 'No attempts left'}
@@ -183,14 +209,14 @@ const CodeEditor = ({ question, studentId, studentUsername, courseId, hideTestCa
       <div style={{ border: '1px solid #313244', borderRadius: 4, overflow: 'hidden', background: '#1e1e2e', position: 'relative' }}>
 
         {/* 🔒 badge — only shown when there is driver code */}
-        {(question.driverPreCode || question.driverPostCode) && (
+        {(cfg.driverPreCode || cfg.driverPostCode) && (
           <span style={{ position: 'absolute', top: 6, right: 8, fontSize: 10, color: '#585b70', background: '#1e1e2e', padding: '1px 6px', borderRadius: 8, zIndex: 1, userSelect: 'none' }}>🔒 driver code</span>
         )}
 
         {/* Pre-code — dimmed, not selectable */}
-        {question.driverPreCode && (
+        {cfg.driverPreCode && (
           <pre style={{ margin: 0, padding: '10px 12px 0', ...s.mono, color: '#585b70', background: '#1e1e2e', whiteSpace: 'pre-wrap', fontSize: 13, userSelect: 'none', pointerEvents: 'none' }}>
-            {question.driverPreCode}
+            {cfg.driverPreCode}
           </pre>
         )}
 
@@ -202,13 +228,13 @@ const CodeEditor = ({ question, studentId, studentUsername, courseId, hideTestCa
           aria-label={`Code editor for ${question.title}${lang ? ` — ${LANG_LABEL[lang] || lang}` : ''}`}
           aria-multiline="true"
           spellCheck={false}
-          style={{ ...s.mono, width: '100%', height: 140, resize: 'vertical', background: '#1e1e2e', color: '#cdd6f4', border: 'none', padding: question.driverPreCode ? '2px 12px' : '10px 12px', boxSizing: 'border-box', fontSize: 13, display: 'block' }}
+          style={{ ...s.mono, width: '100%', height: 140, resize: 'vertical', background: '#1e1e2e', color: '#cdd6f4', border: 'none', padding: cfg.driverPreCode ? '2px 12px' : '10px 12px', boxSizing: 'border-box', fontSize: 13, display: 'block' }}
         />
 
         {/* Post-code — dimmed, not selectable */}
-        {question.driverPostCode && (
+        {cfg.driverPostCode && (
           <pre style={{ margin: 0, padding: '0 12px 10px', ...s.mono, color: '#585b70', background: '#1e1e2e', whiteSpace: 'pre-wrap', fontSize: 13, userSelect: 'none', pointerEvents: 'none' }}>
-            {question.driverPostCode}
+            {cfg.driverPostCode}
           </pre>
         )}
       </div>
@@ -246,7 +272,7 @@ const CodeEditor = ({ question, studentId, studentUsername, courseId, hideTestCa
                         {isVerdict && (
                           <>
                             {/* For SQL, input is just table setup SQL — don't show it to students at all */}
-                            {question.language !== 'sql' && (
+                            {lang !== 'sql' && (
                               <div><div style={{ color: '#888', marginBottom: 2 }}>Input</div><pre style={{ ...s.mono, background: '#f8f9fa', padding: '6px 8px', borderRadius: 3, margin: 0, whiteSpace: 'pre-wrap' }}>{tr.input || '(none)'}</pre></div>
                             )}
                             <div><div style={{ color: '#888', marginBottom: 2 }}>Expected</div><pre style={{ ...s.mono, background: '#f8f9fa', padding: '6px 8px', borderRadius: 3, margin: 0, whiteSpace: 'pre-wrap' }}>{tr.expectedOutput || '(any)'}</pre></div>
@@ -446,7 +472,7 @@ const SessionExperience = ({ session, courseId, studentId, studentUsername, roll
                   <div style={{ fontSize: 13, color: '#666', marginBottom: 8 }}><MarkdownText text={q.description} /></div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 12, padding: '2px 10px', borderRadius: 12, fontWeight: 500, background: DIFF_COLORS[q.difficulty]?.bg || '#eee', color: DIFF_COLORS[q.difficulty]?.color || '#333' }}>{q.difficulty}</span>
-                    {q.language && <span style={{ fontSize: 12, padding: '2px 10px', borderRadius: 12, fontWeight: 500, background: '#e8f0fb', color: '#0f6cbf' }}>{LANG_LABEL[q.language] || q.language}</span>}
+                    {q.language && <span style={{ fontSize: 12, padding: '2px 10px', borderRadius: 12, fontWeight: 500, background: '#e8f0fb', color: '#0f6cbf' }}>{LANG_LABEL[q.language] || q.language}{(q.variants || []).length > 0 ? ` +${q.variants.length} more` : ''}</span>}
                     {q.testCases?.length > 0 && !q.hideTestCases && <span style={{ fontSize: 12, padding: '2px 10px', borderRadius: 12, fontWeight: 500, background: '#e8f8f5', color: '#0d9488' }}>{q.testCases.length} test case{q.testCases.length !== 1 ? 's' : ''}</span>}
                     {q.hideTestCases && <span style={{ fontSize: 12, padding: '2px 10px', borderRadius: 12, fontWeight: 500, background: '#fff3cd', color: '#856404' }}>Test cases hidden</span>}
                     {attempted.has(q._id) && <span style={{ fontSize: 12, padding: '2px 10px', borderRadius: 12, fontWeight: 500, background: '#d4edda', color: '#155724' }}>✓ Attempted</span>}
@@ -493,11 +519,34 @@ const StudentSessionsView = ({ courseId, studentId, studentUsername, rollNumber 
     return () => clearInterval(id);
   }, [fetchSessions]);
 
-  const openSession = async (sess) => {
+  // Password-protected sessions: which session is asking for a password
+  const [pwFor, setPwFor]       = useState(null);
+  const [pwValue, setPwValue]   = useState('');
+  const [pwError, setPwError]   = useState('');
+  const [pwBusy, setPwBusy]     = useState(false);
+
+  const openSession = async (sess, password) => {
+    // Protected session and no password yet → ask for it first
+    if (sess.hasPassword && password === undefined) {
+      setPwFor(sess._id); setPwValue(''); setPwError('');
+      return;
+    }
+    setPwBusy(true);
     try {
-      const res = await axios.get(`/api/sessions/${sess._id}`);
+      const res = await axios.get(`/api/sessions/${sess._id}`, {
+        headers: password ? { 'X-Session-Password': password } : {},
+      });
       setActiveSession(res.data);
-    } catch(e) { console.error(e); }
+      setPwFor(null); setPwValue(''); setPwError('');
+    } catch(e) {
+      if (e.response?.status === 403 && e.response?.data?.passwordRequired) {
+        setPwFor(sess._id);
+        setPwError(e.response.data.error || 'Incorrect session password.');
+      } else {
+        console.error(e);
+        setPwError(e.response?.data?.error || 'Could not open the session.');
+      }
+    } finally { setPwBusy(false); }
   };
 
   if (activeSession) {
@@ -535,12 +584,36 @@ const StudentSessionsView = ({ courseId, studentId, studentUsername, rollNumber 
                   <div style={{ fontWeight: 600, fontSize: 15, color: '#333', marginBottom: 3 }}>{sess.name}</div>
                   {sess.description && <div style={{ fontSize: 12, color: '#888', marginBottom: 4 }}>{sess.description}</div>}
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, background: '#e8f0fb', color: '#0f6cbf', fontWeight: 500 }}>{sess.questions?.length || 0} question{(sess.questions?.length || 0) !== 1 ? 's' : ''}</span>
+                    <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, background: '#e8f0fb', color: '#0f6cbf', fontWeight: 500 }}>{sess.assignedCount ?? (sess.questions?.length || 0)} question{(sess.assignedCount ?? (sess.questions?.length || 0)) !== 1 ? 's' : ''}</span>
                     {sess.isTimed && <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, background: '#fff3cd', color: '#856404', fontWeight: 500 }}>⏱ {sess.durationMinutes} min</span>}
+                    {sess.hasPassword && <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, background: '#e2e3f3', color: '#2d2f6b', fontWeight: 500 }}>🔒 Password required</span>}
                   </div>
                 </div>
-                <button onClick={() => openSession(sess)} style={s.btnBlue}>Enter session →</button>
+                <button onClick={() => openSession(sess)} style={s.btnBlue}>{sess.hasPassword ? '🔒 Enter session →' : 'Enter session →'}</button>
               </div>
+              {pwFor === sess._id && (
+                <form
+                  onSubmit={(e) => { e.preventDefault(); if (pwValue) openSession(sess, pwValue); }}
+                  style={{ borderTop: '1px solid #dee2e6', background: '#f8f9fa', padding: '12px 20px', display: 'flex', alignItems: 'flex-end', gap: 10, flexWrap: 'wrap' }}
+                >
+                  <div style={{ flex: 1, minWidth: 200 }}>
+                    <label htmlFor={`sess-pw-${sess._id}`} style={s.label}>Session password</label>
+                    <input
+                      id={`sess-pw-${sess._id}`}
+                      type="password"
+                      autoFocus
+                      autoComplete="off"
+                      value={pwValue}
+                      onChange={e => { setPwValue(e.target.value); setPwError(''); }}
+                      style={s.input}
+                      placeholder="Ask your teacher for the password"
+                    />
+                  </div>
+                  <button type="submit" disabled={pwBusy || !pwValue} style={s.btnBlue}>{pwBusy ? 'Checking…' : 'Unlock'}</button>
+                  <button type="button" onClick={() => { setPwFor(null); setPwValue(''); setPwError(''); }} style={s.btnGray}>Cancel</button>
+                  {pwError && <div role="alert" style={{ flexBasis: '100%', fontSize: 13, color: '#842029' }}>{pwError}</div>}
+                </form>
+              )}
             </div>
           ))}
         </div>
