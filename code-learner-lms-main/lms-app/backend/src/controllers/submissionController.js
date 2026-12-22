@@ -480,7 +480,17 @@ exports.submitCode = async (req, res) => {
       await updateGrade(studentId, courseId || question.courseId, questionId, question.title, score, rollNumber);
     }
 
-    res.json(submission);
+    // Students get no details for hidden test cases (or for any case when the
+    // whole question hides its tests). The full results stay saved for teachers.
+    let out = submission;
+    if (req.user.role === 'student') {
+      out = typeof submission.toObject === 'function' ? submission.toObject() : { ...submission };
+      out.testResults = (out.testResults || []).map(tr =>
+        (tr.isHidden || question.hideTestCases)
+          ? { ...tr, input: '', expectedOutput: '', actualOutput: '', isHidden: true }
+          : tr);
+    }
+    res.json(out);
   } catch (err) {
     console.error('submitCode error:', err);
     res.status(500).json({ error: err.message });

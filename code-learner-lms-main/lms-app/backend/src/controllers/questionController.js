@@ -1,5 +1,20 @@
 const Question = require('../models/Question');
 
+// Extra ("also allow solving in…") languages.
+// - Flex/Lex and SQL can never be an extra language: their questions are
+//   specific to that language (lexer rules / table setup).
+// - A question whose main language is Flex or SQL gets no extra languages.
+const NO_EXTRA_LANGS = ['flex', 'sql'];
+function cleanVariants(primaryLang, variants) {
+  if (!Array.isArray(variants) || NO_EXTRA_LANGS.includes(primaryLang)) return [];
+  const seen = new Set([primaryLang]);
+  return variants.filter(v => {
+    if (!v || !v.language || seen.has(v.language) || NO_EXTRA_LANGS.includes(v.language)) return false;
+    seen.add(v.language);
+    return true;
+  });
+}
+
 exports.getQuestions = async (req, res) => {
   try {
     const questions = await Question.find({ courseId: req.params.courseId }).sort({ createdAt: -1 });
@@ -62,15 +77,8 @@ exports.updateQuestion = async (req, res) => {
     if (!question) return res.status(404).json({ error: 'Not found' });
     const fields = ['title', 'description', 'answer', 'isAnswerVisible', 'difficulty', 'placeholderCode', 'driverPreCode', 'driverPostCode', 'language', 'testCases', 'hideTestCases', 'maxAttempts', 'topic', 'inPool', 'variants'];
     fields.forEach(f => { if (req.body[f] !== undefined) question[f] = req.body[f]; });
-    // Clean up variants: unique languages, never the same as the primary language
-    if (Array.isArray(question.variants)) {
-      const seen = new Set([question.language]);
-      question.variants = question.variants.filter(v => {
-        if (!v || !v.language || seen.has(v.language)) return false;
-        seen.add(v.language);
-        return true;
-      });
-    }
+    // Clean up variants: unique, not the primary language, no Flex/SQL extras
+    question.variants = cleanVariants(question.language, question.variants);
     res.json(await question.save());
   } catch (e) { res.status(500).json({ error: e.message }); }
 };
@@ -126,23 +134,37 @@ exports.importQuestions = async (req, res) => {
     if (!Array.isArray(incoming) || !incoming.length) {
       return res.status(400).json({ error: 'questions array is required.' });
     }
+    if (!courseId) return res.status(400).json({ error: 'courseId is required.' });
+    if (incoming.length > 200) return res.status(400).json({ error: 'At most 200 questions can be imported at once.' });
     const Session = require('../models/Session');
+    const str = (v) => (typeof v === 'string' ? v : '');
     const created = [];
     for (const q of incoming) {
+      if (!q || !str(q.title).trim()) return res.status(400).json({ error: 'Every question needs a title.' });
+      const language = str(q.language) || 'c';
+      const isSql = language === 'sql';
+      // Model answers are never imported (exports don't contain them) — add them in the Answer tab.
       const doc = await Question.create({
-        title:          q.title       || 'Untitled',
-        description:    q.description || '',
+        title:          str(q.title).trim(),
+        description:    str(q.description) || '(no description)',
         courseId:       courseId,
         createdBy:      req.user.username,
-        difficulty:     q.difficulty  || 'medium',
-        language:       q.language    || 'c',
-        placeholderCode: q.placeholderCode || '',
-        driverPreCode:  q.driverPreCode  || '',
-        driverPostCode: q.driverPostCode || '',
-        testCases:      q.testCases      || [],
+        difficulty:     ['easy', 'medium', 'hard'].includes(q.difficulty) ? q.difficulty : 'medium',
+        language,
+        placeholderCode: str(q.placeholderCode),
+        driverPreCode:  isSql ? '' : str(q.driverPreCode),
+        driverPostCode: isSql ? '' : str(q.driverPostCode),
+        variants:       cleanVariants(language, (q.variants || []).map(v => v && ({
+          language: str(v.language), placeholderCode: str(v.placeholderCode),
+          driverPreCode: str(v.driverPreCode), driverPostCode: str(v.driverPostCode),
+        }))),
+        testCases:      (Array.isArray(q.testCases) ? q.testCases : []).map(tc => ({
+          label: str(tc && tc.label), input: str(tc && tc.input), appendSql: str(tc && tc.appendSql),
+          expectedOutput: str(tc && tc.expectedOutput), isHidden: !!(tc && tc.isHidden),
+        })),
         hideTestCases:  !!q.hideTestCases,
-        maxAttempts:    q.maxAttempts    || 0,
-        topic:          q.topic          || '',
+        maxAttempts:    Math.max(0, parseInt(q.maxAttempts, 10) || 0),
+        topic:          str(q.topic),
         inPool:         !!q.inPool,
       });
       created.push(doc);

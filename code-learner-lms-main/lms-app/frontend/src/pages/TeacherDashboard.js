@@ -68,6 +68,72 @@ const DRIVER_HINTS = {
 };
 const driverHint = (lang, which) => DRIVER_HINTS[lang]?.[which] ? `e.g. ${DRIVER_HINTS[lang][which]}` : 'e.g. code that runs before/after the student\'s code';
 
+/* ── JSON export / import of questions ──
+   Export = the question only: no model answer, and only the VISIBLE test cases
+   (so a file is safe to share). Import accepts these files, or a bare array. */
+const EXPORT_FORMAT = 'codelearner-questions';
+const exportQuestionObj = (q) => ({
+  title: q.title,
+  description: q.description,
+  difficulty: q.difficulty || 'medium',
+  topic: q.topic || '',
+  language: q.language || '',
+  maxAttempts: q.maxAttempts || 0,
+  hideTestCases: !!q.hideTestCases,
+  placeholderCode: q.placeholderCode || '',
+  ...(q.language === 'sql' ? {} : { driverPreCode: q.driverPreCode || '', driverPostCode: q.driverPostCode || '' }),
+  variants: (q.variants || []).map(v => ({
+    language: v.language, placeholderCode: v.placeholderCode || '',
+    driverPreCode: v.driverPreCode || '', driverPostCode: v.driverPostCode || '',
+  })),
+  testCases: (q.testCases || []).filter(tc => !tc.isHidden).map(tc => ({
+    label: tc.label || '', input: tc.input || '',
+    ...(tc.appendSql ? { appendSql: tc.appendSql } : {}),
+    expectedOutput: tc.expectedOutput || '',
+  })),
+});
+const slugify = (t) => String(t || 'questions').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'questions';
+const downloadQuestionsJson = (questions, fileBase) => {
+  const payload = { format: EXPORT_FORMAT, version: 1, exportedAt: new Date().toISOString(), questions: questions.map(exportQuestionObj) };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = `${slugify(fileBase)}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+// Accepts { format, questions: [...] } or a bare [...] array
+const parseQuestionsJson = (text) => {
+  const data = JSON.parse(text);
+  const list = Array.isArray(data) ? data : data?.questions;
+  if (!Array.isArray(list) || list.length === 0) throw new Error('No questions found in this file.');
+  if (list.some(q => !q || !q.title)) throw new Error('Every question needs a title.');
+  return list;
+};
+
+const ImportJsonButton = ({ onImport, label = '📥 Import JSON' }) => {
+  const [busy, setBusy] = useState(false);
+  return (
+    <label style={{ ...s.btnGray, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1, display: 'inline-flex', alignItems: 'center', margin: 0 }}>
+      {busy ? '⏳ Importing…' : label}
+      <input
+        type="file" accept=".json,application/json" style={{ display: 'none' }} disabled={busy}
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          setBusy(true);
+          try {
+            const count = await onImport(parseQuestionsJson(await file.text()));
+            alert(`✓ Imported ${count} question${count !== 1 ? 's' : ''}. Model answers are not part of the file — add them in each question's Answer tab.`);
+          } catch (err) {
+            alert('Import failed: ' + (err.response?.data?.error || err.message));
+          } finally { setBusy(false); }
+        }}
+      />
+    </label>
+  );
+};
+
 /* ── Roll number sort (mirrors backend) ── */
 function compareRollNumbers(a = '', b = '') {
   if (!a && !b) return 0;
@@ -142,7 +208,7 @@ const Sidebar = ({ active, setActive, activeCourse }) => {
 /* ── Test-case editor (inline, per-question) ── */
 const TestCaseEditor = ({ cases, onChange, language }) => {
   const isSql = language === 'sql';
-  const add = () => onChange([...cases, { label: '', input: '', appendSql: '', expectedOutput: '' }]);
+  const add = () => onChange([...cases, { label: '', input: '', appendSql: '', expectedOutput: '', isHidden: false }]);
   const remove = (i) => onChange(cases.filter((_, idx) => idx !== i));
   const update = (i, field, val) => {
     const next = cases.map((c, idx) => idx === i ? { ...c, [field]: val } : c);
@@ -154,8 +220,17 @@ const TestCaseEditor = ({ cases, onChange, language }) => {
       {cases.map((tc, i) => (
         <div key={i} style={{ background: '#f8f9fa', border: '1px solid #e9ecef', borderRadius: 4, padding: 12, marginBottom: 10, position: 'relative' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-            <span style={{ fontSize: 12, fontWeight: 600, color: '#555' }}>Test case {i + 1}</span>
-            <button onClick={() => remove(i)} style={{ background: 'none', border: 'none', color: '#dc3545', cursor: 'pointer', fontSize: 16, lineHeight: 1 }}>×</button>
+            <span style={{ fontSize: 12, fontWeight: 600, color: '#555' }}>
+              Test case {i + 1}
+              {tc.isHidden && <span style={{ marginLeft: 8, fontSize: 11, padding: '1px 8px', borderRadius: 10, background: '#fff3cd', color: '#856404', fontWeight: 500 }}>🙈 hidden from students</span>}
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#555', cursor: 'pointer' }}>
+                <input type="checkbox" checked={!!tc.isHidden} onChange={e => update(i, 'isHidden', e.target.checked)} />
+                Hide from students
+              </label>
+              <button onClick={() => remove(i)} aria-label={`Remove test case ${i + 1}`} style={{ background: 'none', border: 'none', color: '#dc3545', cursor: 'pointer', fontSize: 16, lineHeight: 1 }}>×</button>
+            </div>
           </div>
           <div style={{ marginBottom: 8 }}>
             <label style={s.label}>Label <span style={{ color: '#888', fontWeight: 400 }}>(optional)</span></label>
@@ -280,6 +355,26 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
   const [testCases, setTestCases]         = useState(q.testCases || []);
   const [hideTests, setHideTests]         = useState(!!q.hideTestCases);
   const [saving, setSaving]               = useState(false);
+  // Editable question details
+  const [dTitle, setDTitle]               = useState(q.title || '');
+  const [dDesc, setDDesc]                 = useState(q.description || '');
+  const [dDifficulty, setDDifficulty]     = useState(q.difficulty || 'medium');
+  const [dTopic, setDTopic]               = useState(q.topic || '');
+  const [dMaxAttempts, setDMaxAttempts]   = useState(q.maxAttempts || 0);
+  const [detailsSaved, setDetailsSaved]   = useState(false);
+
+  const saveDetails = async () => {
+    if (!dTitle.trim() || !dDesc.trim()) { alert('Title and description cannot be empty.'); return; }
+    setSaving(true); setDetailsSaved(false);
+    try {
+      const res = await axios.put(`/api/questions/${q._id}`, {
+        title: dTitle.trim(), description: dDesc, difficulty: dDifficulty,
+        topic: dTopic.trim(), maxAttempts: Math.max(0, parseInt(dMaxAttempts, 10) || 0),
+      });
+      onUpdate({ ...q, ...res.data });
+      setDetailsSaved(true);
+    } catch(e){ console.error(e); alert('Save failed: ' + (e.response?.data?.error || e.message)); } finally { setSaving(false); }
+  };
 
   const saveAnswer = async () => {
     if (!answerDraft.trim()) return;
@@ -296,7 +391,8 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
     try {
       // The primary language can't also be an extra variant
       const isSql = language === 'sql';
-      const cleanVariants = isSql ? [] : variants.filter(v => v.language !== language);
+      const noExtras = isSql || language === 'flex';
+      const cleanVariants = noExtras ? [] : variants.filter(v => v.language !== language && v.language !== 'flex' && v.language !== 'sql');
       const res = await axios.put(`/api/questions/${q._id}`, { placeholderCode: placeholder, driverPreCode: isSql ? '' : preCode, driverPostCode: isSql ? '' : postCode, language, variants: cleanVariants });
       if (isSql) { setPreCode(''); setPostCode(''); }
       setVariants(res.data.variants || []);
@@ -355,6 +451,11 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
             title="Duplicate this question"
           >⧉ Copy</button>
           <button
+            onClick={() => downloadQuestionsJson([q], q.title)}
+            style={{ ...s.btnGray, padding: '4px 10px', fontSize: 12 }}
+            title="Download this question as a JSON file (no model answer; visible test cases only)"
+          >⬇ JSON</button>
+          <button
             onClick={async () => {
               try {
                 const res = await axios.put(`/api/questions/${q._id}`, { inPool: !q.inPool });
@@ -372,11 +473,49 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
       </div>
 
       <div style={{ borderBottom: '1px solid #dee2e6', background: '#f8f9fa', display: 'flex' }}>
+        {tabBtn('details',     '✏️ Details')}
         {tabBtn('answer',      '📝 Answer')}
         {tabBtn('placeholder', '💻 Placeholder code')}
         {tabBtn('testcases',   `🧪 Test cases${q.testCases?.length ? ` (${q.testCases.length})` : ''}`)}
         {tabBtn('submissions', '📋 Submissions')}
       </div>
+
+      {tab === 'details' && (
+        <div style={s.section}>
+          <div style={s.sHead}>Edit question details</div>
+          <div style={{ marginBottom: 12 }}>
+            <label htmlFor={`d-title-${q._id}`} style={s.label}>Title</label>
+            <input id={`d-title-${q._id}`} value={dTitle} onChange={e => { setDTitle(e.target.value); setDetailsSaved(false); }} style={s.input} />
+          </div>
+          <div style={{ marginBottom: 12 }}>
+            <label htmlFor={`d-desc-${q._id}`} style={s.label}>Description <span style={{ fontWeight: 400, color: '#888' }}>(supports **bold**, `code` and ``` code blocks ```)</span></label>
+            <textarea id={`d-desc-${q._id}`} value={dDesc} onChange={e => { setDDesc(e.target.value); setDetailsSaved(false); }} style={{ ...s.input, height: 130, resize: 'vertical' }} />
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 14 }}>
+            <div>
+              <label htmlFor={`d-diff-${q._id}`} style={s.label}>Difficulty</label>
+              <select id={`d-diff-${q._id}`} value={dDifficulty} onChange={e => { setDDifficulty(e.target.value); setDetailsSaved(false); }} style={s.input}>
+                <option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor={`d-topic-${q._id}`} style={s.label}>Topic <span style={{ fontWeight: 400, color: '#888' }}>(optional)</span></label>
+              <input id={`d-topic-${q._id}`} value={dTopic} onChange={e => { setDTopic(e.target.value); setDetailsSaved(false); }} style={s.input} placeholder="e.g. Arrays" />
+            </div>
+            <div>
+              <label htmlFor={`d-max-${q._id}`} style={s.label}>Max attempts <span style={{ fontWeight: 400, color: '#888' }}>(0 = unlimited)</span></label>
+              <input id={`d-max-${q._id}`} type="number" min={0} value={dMaxAttempts} onChange={e => { setDMaxAttempts(e.target.value); setDetailsSaved(false); }} style={s.input} />
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: '#666', marginBottom: 12 }}>
+            Language, starter/driver code and test cases are edited in the <strong>Placeholder code</strong> and <strong>Test cases</strong> tabs. Changes apply to students immediately; earlier submissions keep the results they already got.
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <button onClick={saveDetails} disabled={saving} style={s.btnBlue}>{saving ? 'Saving…' : 'Save details'}</button>
+            {detailsSaved && <span role="status" style={{ fontSize: 13, color: '#155724' }}>✓ Saved</span>}
+          </div>
+        </div>
+      )}
 
       {tab === 'answer' && (
         <div style={s.section}>
@@ -411,7 +550,8 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
               const nl = e.target.value;
               setLanguage(nl);
               if (!placeholder.trim()) setPlaceholder(PLACEHOLDERS[nl] || '');
-              if (nl === 'sql') { setPreCode(''); setPostCode(''); setVariants([]); } // SQL has no driver code or extra languages
+              if (nl === 'sql') { setPreCode(''); setPostCode(''); } // SQL has no driver code
+              if (nl === 'sql' || nl === 'flex') setVariants([]);   // SQL / Flex questions have no extra languages
             }} style={{ ...s.input, width: 220 }}>
               {LANGUAGES.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}
             </select>
@@ -448,22 +588,22 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
           </div>
           )}
 
-          {/* Additional languages (not for SQL — its test cases are SQL-specific) */}
-          {language !== 'sql' && (
+          {/* Additional languages (not for SQL / Flex — those questions are language-specific) */}
+          {language !== 'sql' && language !== 'flex' && (
             <fieldset style={{ border: '1px solid #dee2e6', borderRadius: 6, padding: '12px 14px', margin: '0 0 16px' }}>
               <legend style={{ ...s.label, padding: '0 6px', marginBottom: 0 }}>🌐 Also allow solving in…</legend>
               <div style={{ fontSize: 12, color: '#666', marginBottom: 10 }}>
                 Tick extra languages students may choose. Test cases are shared, so use stdin/stdout. Give each language its own starter and driver code.
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', marginBottom: variants.length ? 12 : 0 }}>
-                {LANGUAGES.filter(l => l.value !== language && l.value !== 'sql').map(l => (
+                {LANGUAGES.filter(l => l.value !== language && l.value !== 'sql' && l.value !== 'flex').map(l => (
                   <label key={l.value} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
                     <input type="checkbox" checked={hasVariant(l.value)} onChange={() => toggleVariant(l.value)} />
                     {l.label}
                   </label>
                 ))}
               </div>
-              {variants.filter(v => v.language !== language).map(v => (
+              {variants.filter(v => v.language !== language && v.language !== 'flex').map(v => (
                 <div key={v.language} style={{ border: '1px solid #e3e6ea', borderRadius: 6, padding: 10, marginBottom: 10, background: '#fafbfc' }}>
                   <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8, color: '#0f6cbf' }}>{LANGUAGES.find(l => l.value === v.language)?.label || v.language}</div>
                   <label htmlFor={`v-pre-${q._id}-${v.language}`} style={{ ...s.label, color: '#666' }}>🔒 Pre-code</label>
@@ -997,7 +1137,17 @@ const QuestionPoolView = ({ courseId, sessions }) => {
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, color: '#333' }}>Question Pool</h1>
-        <button onClick={() => setShowForm(v => !v)} style={s.btnBlue}>{showForm ? 'Cancel' : '+ Add question'}</button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button onClick={() => downloadQuestionsJson(pool, 'question-pool')} disabled={pool.length === 0} style={{ ...s.btnGray, opacity: pool.length === 0 ? 0.5 : 1 }} title="Download every pool question as one JSON file (no model answers)">⬇ Export all (JSON)</button>
+          <ImportJsonButton
+            onImport={async (qs) => {
+              const res = await axios.post('/api/questions/import', { questions: qs.map(q => ({ ...q, inPool: true })), courseId });
+              fetchPool();
+              return res.data.imported ?? (res.data.questions || []).length;
+            }}
+          />
+          <button onClick={() => setShowForm(v => !v)} style={s.btnBlue}>{showForm ? 'Cancel' : '+ Add question'}</button>
+        </div>
       </div>
       <div style={{ fontSize: 13, color: '#666', background: '#f0f4ff', border: '1px solid #c5d5f5', borderRadius: 6, padding: '7px 12px', marginBottom: 16 }}>
         📦 Pool questions are reusable across sessions. Add them to any session or use Randomize to pick automatically.
@@ -1082,6 +1232,7 @@ const QuestionPoolView = ({ courseId, sessions }) => {
                   {q.testCases?.length > 0 && <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, background: '#f0f0f0', color: '#555' }}>{q.testCases.length} test case{q.testCases.length !== 1 ? 's' : ''}</span>}
                 </div>
               </div>
+              <button onClick={() => downloadQuestionsJson([q], q.title)} style={s.btnGray} title="Download this question as a JSON file (no model answer)">⬇ JSON</button>
               <button onClick={() => setAddTarget(q)} style={s.btnBlue}>Add to session →</button>
               <button onClick={() => handleDelete(q._id)} style={s.btnRed}>Delete</button>
             </div>
@@ -1332,7 +1483,6 @@ const SessionDetail = ({ session, courseId, onBack, onSessionUpdated }) => {
   const [questions, setQuestions]   = useState(session.questions || []);
   const [showAddQ, setShowAddQ]     = useState(false);
   const [showPool, setShowPool]     = useState(false);
-  const [importing, setImporting]   = useState(false);
   const [showRandom, setShowRandom] = useState(false);
 
   const handleQuestionAdded = (data) => {
@@ -1422,30 +1572,20 @@ const SessionDetail = ({ session, courseId, onBack, onSessionUpdated }) => {
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button onClick={() => setShowRandom(true)} style={s.btnGray}>🎲 Randomize</button>
           <button onClick={() => setShowPool(true)} style={s.btnGray}>📦 From pool</button>
-          <label style={{ ...s.btnGray, cursor: importing ? 'not-allowed' : 'pointer', opacity: importing ? 0.6 : 1, display: 'inline-flex', alignItems: 'center', margin: 0 }}>
-            {importing ? '⏳ Importing…' : '📥 Import JSON'}
-            <input
-              type="file" accept=".json" style={{ display: 'none' }}
-              disabled={importing}
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                e.target.value = '';
-                setImporting(true);
-                try {
-                  const text = await file.text();
-                  const qs = JSON.parse(text);
-                  if (!Array.isArray(qs)) throw new Error('JSON must be an array of questions');
-                  const res = await axios.post('/api/questions/import', { questions: qs, sessionId: session._id, courseId });
-                  const imported = res.data.questions || res.data;
-                  setQuestions(prev => [...prev, ...imported]);
-                  alert(`✓ Imported ${res.data.imported ?? imported.length} question${(res.data.imported ?? imported.length) !== 1 ? 's' : ''}`);
-                } catch(err) {
-                  alert('Import failed: ' + (err.response?.data?.error || err.message));
-                } finally { setImporting(false); }
-              }}
-            />
-          </label>
+          <button
+            onClick={() => downloadQuestionsJson(questions, `${session.name}-questions`)}
+            disabled={questions.length === 0}
+            style={{ ...s.btnGray, opacity: questions.length === 0 ? 0.5 : 1 }}
+            title="Download all questions in this session as one JSON file (no model answers)"
+          >⬇ Export all (JSON)</button>
+          <ImportJsonButton
+            onImport={async (qs) => {
+              const res = await axios.post('/api/questions/import', { questions: qs, sessionId: session._id, courseId });
+              const imported = res.data.questions || [];
+              setQuestions(prev => [...prev, ...imported]);
+              return res.data.imported ?? imported.length;
+            }}
+          />
           {!showAddQ && <button onClick={() => setShowAddQ(true)} style={s.btnBlue}>+ Add question</button>}
         </div>
       </div>

@@ -33,6 +33,19 @@ function assignedQuestions(session, username) {
   return seededShuffle(qs, `${session._id}:${String(username || '').toLowerCase()}`).slice(0, n);
 }
 
+// What a student may receive for a question: hidden test cases are stripped to
+// a label (no input / expected output), and the model answer is only sent when
+// the teacher has made it visible. (Hiding in the UI alone would still leak the
+// data through the network tab.)
+function redactQuestionForStudent(q) {
+  if (!q || typeof q !== 'object' || !Array.isArray(q.testCases)) return q; // not a populated question
+  const out = { ...q };
+  out.testCases = q.testCases.map(tc =>
+    tc.isHidden ? { _id: tc._id, label: tc.label, isHidden: true } : tc);
+  if (!q.isAnswerVisible) delete out.answer;
+  return out;
+}
+
 // Students must never see the plaintext password; they also get how many
 // questions they will be given
 const forStudent = (session) => {
@@ -74,7 +87,7 @@ exports.getSession = async (req, res) => {
       }
     }
     const obj = forStudent(session);
-    obj.questions = assignedQuestions(obj, req.user.username);
+    obj.questions = assignedQuestions(obj, req.user.username).map(redactQuestionForStudent);
     res.json(obj);
   } catch (e) { res.status(500).json({ error: e.message }); }
 };

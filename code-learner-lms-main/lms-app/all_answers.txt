@@ -1,0 +1,250 @@
+### Sum of Two Numbers [c] course=EG9VVB
+int sum(int a, int b) {
+    return a + b;
+}
+
+### Factorial [cpp] course=EG9VVB
+long long factorial(int n) {
+    if (n <= 1) return 1;
+    return n * factorial(n - 1);
+}
+
+### Fibonacci Number [python] course=EG9VVB
+def fibonacci(n):
+    if n <= 0: return 0
+    if n == 1: return 1
+    return fibonacci(n-1) + fibonacci(n-2)
+
+### Palindrome Check [java] course=EG9VVB
+        String rev = new StringBuilder(s).reverse().toString();
+        return s.equals(rev);
+
+### Array Sum [javascript] course=EG9VVB
+function arraySum(arr) {
+    return arr.reduce((s, x) => s + x, 0);
+}
+
+### Reverse a String [csharp] course=EG9VVB
+        char[] chars = s.ToCharArray();
+        Array.Reverse(chars);
+        return new string(chars);
+
+### Count Vowels [ruby] course=EG9VVB
+def count_vowels(s)
+  s.downcase.count('aeiou')
+end
+
+### Print 1 to N [mips] course=EG9VVB
+.data
+    newline: .asciiz "\n"
+.text
+main:
+    li $v0, 5
+    syscall
+    move $t0, $v0
+    li $t1, 1
+loop:
+    bgt $t1, $t0, done
+    li $v0, 1
+    move $a0, $t1
+    syscall
+    li $v0, 4
+    la $a0, newline
+    syscall
+    addi $t1, $t1, 1
+    j loop
+done:
+    li $v0, 10
+    syscall
+
+### Count Words [flex] course=EG9VVB
+%{
+int words = 0;
+%}
+%option noyywrap
+%%
+[a-zA-Z]+  { words++; }
+.          { }
+\n         { }
+%%
+int main() {
+    yylex();
+    printf("%d\n", words);
+    return 0;
+}
+
+### Find High-Scoring Students [sql] course=EG9VVB
+SELECT name, grade
+FROM students
+WHERE grade > 80
+ORDER BY grade DESC;
+
+### Customer Orders JOIN [sql] course=EG9VVB
+SELECT c.name, o.amount
+FROM customers c
+JOIN orders o ON c.id = o.customer_id
+WHERE o.amount > 100
+ORDER BY o.amount DESC;
+
+### Total Sales by Product [sql] course=EG9VVB
+SELECT product, SUM(amount) AS total
+FROM sales
+GROUP BY product
+ORDER BY product ASC;
+
+### Sum of Two Numbers [c] course=4955NL
+int sum(int a, int b) {
+    return a + b;
+}
+
+### Factorial [cpp] course=4955NL
+long long factorial(int n) {
+    if (n <= 1) return 1;
+    return n * factorial(n - 1);
+}
+
+### Fibonacci Number [python] course=4955NL
+def fibonacci(n):
+    if n <= 0: return 0
+    if n == 1: return 1
+    return fibonacci(n-1) + fibonacci(n-2)
+
+### Palindrome Check [java] course=4955NL
+        String rev = new StringBuilder(s).reverse().toString();
+        return s.equals(rev);
+
+### Array Sum [javascript] course=4955NL
+function arraySum(arr) {
+    return arr.reduce((s, x) => s + x, 0);
+}
+
+### Reverse a String [csharp] course=4955NL
+        char[] chars = s.ToCharArray();
+        Array.Reverse(chars);
+        return new string(chars);
+
+### Count Vowels [ruby] course=4955NL
+def count_vowels(s)
+  s.downcase.count('aeiou')
+end
+
+### Print 1 to N [mips] course=4955NL
+.data
+    newline: .asciiz "\n"
+.text
+main:
+    li $v0, 5
+    syscall
+    move $t0, $v0
+    li $t1, 1
+loop:
+    bgt $t1, $t0, done
+    li $v0, 1
+    move $a0, $t1
+    syscall
+    li $v0, 4
+    la $a0, newline
+    syscall
+    addi $t1, $t1, 1
+    j loop
+done:
+    li $v0, 10
+    syscall
+
+### Count Words [flex] course=4955NL
+%{
+int words = 0;
+%}
+%option noyywrap
+%%
+[a-zA-Z]+  { words++; }
+.          { }
+\n         { }
+%%
+int main() {
+    yylex();
+    printf("%d\n", words);
+    return 0;
+}
+
+### Find High-Scoring Students [sql] course=4955NL
+SELECT name, grade
+FROM students
+WHERE grade > 80
+ORDER BY grade DESC;
+
+### Customer Orders JOIN [sql] course=4955NL
+SELECT c.name, o.amount
+FROM customers c
+JOIN orders o ON c.id = o.customer_id
+WHERE o.amount > 100
+ORDER BY o.amount DESC;
+
+### Total Sales by Product [sql] course=4955NL
+SELECT product, SUM(amount) AS total
+FROM sales
+GROUP BY product
+ORDER BY product ASC;
+
+### Bubble Sort [c] course=4955NL
+(no answer saved)
+
+### asd [c] course=4955NL
+(no answer saved)
+
+### C – Sum of Two Numbers [c] course=EG9VVB
+    printf("%d\n", a + b);
+
+### C++ – Sum of Two Numbers [cpp] course=EG9VVB
+    cout << a + b << endl;
+
+### Python – Sum of Two Numbers [python] course=EG9VVB
+print(a + b)
+
+### JavaScript – Sum of Two Numbers [javascript] course=EG9VVB
+console.log(a + b);
+
+### Java – Sum of Two Numbers [java] course=EG9VVB
+        System.out.println(a + b);
+
+### C# – Sum of Two Numbers [csharp] course=EG9VVB
+        Console.WriteLine(a + b);
+
+### Ruby – Sum of Two Numbers [ruby] course=EG9VVB
+puts a + b
+
+### MIPS – Sum of Two Numbers [mips] course=EG9VVB
+.text
+main:
+    li $v0, 5
+    syscall
+    move $t0, $v0
+    li $v0, 5
+    syscall
+    add $a0, $t0, $v0
+    li $v0, 1
+    syscall
+    li $v0, 10
+    syscall
+
+### Flex – Count Digits [flex] course=EG9VVB
+%option noyywrap
+%{
+    int count = 0;
+%}
+%%
+[0-9]  { count++; }
+.|\n   { }
+%%
+int main() {
+    yylex();
+    printf("%d\n", count);
+    return 0;
+}
+
+### SQL – High-Scoring Students [sql] course=EG9VVB
+SELECT name FROM students WHERE grade > 80 ORDER BY grade DESC;
+
+### Multi-language – Sum of Two Numbers [python] course=EG9VVB
+print(a + b)
+
