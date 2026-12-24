@@ -6,8 +6,12 @@ if (!JWT_SECRET) {
 }
 const _JWT_SECRET = JWT_SECRET || 'dev_secret_CHANGE_ME';
 
-// Verifies the Bearer token and attaches { id, username, name, role, courseId } to req.user
-function authenticate(req, res, next) {
+const loginGuard = require('./loginGuard');
+
+// Verifies the Bearer token and attaches { id, username, name, role, courseId, lid } to req.user.
+// For students it also checks the login is still valid (not logged out / ended
+// by the teacher / taken over from another system) and records a heartbeat.
+async function authenticate(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
 
@@ -15,13 +19,22 @@ function authenticate(req, res, next) {
     return res.status(401).json({ error: 'Authentication required.' });
   }
 
+  let payload;
   try {
-    const payload = jwt.verify(token, _JWT_SECRET);
-    req.user = payload;
-    next();
+    payload = jwt.verify(token, _JWT_SECRET);
   } catch (err) {
     return res.status(401).json({ error: 'Invalid or expired token.' });
   }
+
+  try {
+    const check = await loginGuard.validate(payload, req);
+    if (!check.ok) return res.status(401).json({ error: check.error, code: check.code });
+  } catch (err) {
+    console.error('loginGuard.validate error:', err.message);
+    return res.status(500).json({ error: 'Could not verify your login. Please try again.' });
+  }
+  req.user = payload;
+  next();
 }
 
 // Restricts a route to one or more roles, e.g. requireRole('teacher')

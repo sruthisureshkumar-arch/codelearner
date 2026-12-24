@@ -243,8 +243,87 @@ async function runLocal(language, source, stdin = '') {
   }
 }
 
+// ── Lex + Yacc: scanner.l (flex) + parser.y (bison -y) + gcc ──
+// The editor stores both files in one string, separated by this marker line.
+const LEXYACC_MARK = /^[ \t]*\/\/={3,}YACC={3,}[ \t]*\r?$/m;
+function splitLexYacc(code) {
+  const m = LEXYACC_MARK.exec(code || '');
+  if (!m) return { lex: code || '', yacc: '' };
+  return { lex: code.slice(0, m.index), yacc: code.slice(m.index + m[0].length) };
+}
+
+// Run a build tool; resolves { code, err, missing }.
+function runTool(cmd, args, cwd, timeout = 20000) {
+  return new Promise((resolve) => {
+    let err = '';
+    let p;
+    try { p = spawn(cmd, args, { cwd, timeout }); }
+    catch (e) { return resolve({ code: -1, err: e.message }); }
+    p.stderr.on('data', d => { err += d.toString(); });
+    p.stdout.on('data', d => { err += d.toString(); });
+    p.on('error', (e) => resolve({ code: -1, err: e.message, missing: e.code === 'ENOENT' }));
+    p.on('close', (c) => resolve({ code: c, err }));
+  });
+}
+
+async function runLexYacc(code, stdin = '') {
+  const { lex, yacc } = splitLexYacc(code);
+  if (!lex.trim()) return { output: null, error: 'The Lex file (scanner.l) is empty.' };
+  if (!yacc.trim()) return { output: null, error: 'The Yacc file (parser.y) is empty.' };
+
+  const tmpDir = path.join(os.tmpdir(), `lexyacc_${Date.now()}_${Math.random().toString(36).slice(2)}`);
+  const cleanup = () => { try { fs.rmSync(tmpDir, { recursive: true }); } catch (_) {} };
+  try { fs.mkdirSync(tmpDir, { recursive: true }); }
+  catch (e) { return { output: null, error: e.message }; }
+
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'scanner.l'), lex);
+    fs.writeFileSync(path.join(tmpDir, 'parser.y'), yacc);
+    // Weak fallback so labs that forget yywrap() (or use -ll) still link.
+    fs.writeFileSync(path.join(tmpDir, 'stub.c'), 'int yywrap(void) __attribute__((weak));\nint yywrap(void) { return 1; }\n');
+
+    // 1. yacc: bison in yacc mode → y.tab.c + y.tab.h (what labs #include)
+    let r = await runTool('bison', ['-y', '-d', '-o', 'y.tab.c', 'parser.y'], tmpDir);
+    if (r.missing) return { output: null, error: 'bison is not installed on the server. Run: brew install bison  (or sudo apt install bison)' };
+    if (r.code !== 0) return { output: null, error: 'Yacc (parser.y) error:\n' + (r.err.trim() || 'bison failed.') };
+
+    // 2. lex: flex → lex.yy.c
+    r = await runTool('flex', ['-o', 'lex.yy.c', 'scanner.l'], tmpDir);
+    if (r.missing) return { output: null, error: 'flex is not installed on the server. Run: brew install flex  (or sudo apt install flex)' };
+    if (r.code !== 0) return { output: null, error: 'Lex (scanner.l) error:\n' + (r.err.trim() || 'flex failed.') };
+
+    // 3. gcc both generated files together
+    r = await runTool('gcc', ['-w', '-Wno-error=implicit-function-declaration', '-Wno-error=int-conversion',
+      'lex.yy.c', 'y.tab.c', 'stub.c', '-o', 'program', '-lm'], tmpDir);
+    if (r.missing) return { output: null, error: 'gcc is not installed.' };
+    if (r.code !== 0) return { output: null, error: 'C compile error:\n' + (r.err.trim() || 'gcc failed.') };
+
+    // 4. run the parser on the test input
+    return await new Promise((resolve) => {
+      const proc = spawn(path.join(tmpDir, 'program'), [], { cwd: tmpDir, timeout: 10000 });
+      let stdout = '';
+      proc.stdout.on('data', d => { stdout += d.toString(); });
+      proc.stderr.on('data', () => {});   // yyerror() writes here; not a failure
+      proc.stdin.on('error', () => {});
+      proc.stdin.write(stdin || '');
+      proc.stdin.end();
+      proc.on('close', (_, signal) => {
+        if (signal) return resolve({ output: null, error: `Program timed out or was killed (${signal}).` });
+        resolve({ output: stdout.trim(), error: null });
+      });
+      proc.on('error', (e) => resolve({ output: null, error: e.message }));
+    });
+  } finally {
+    cleanup();
+  }
+}
+
 // Run code for a single test case via Judge0 (or SPIM for MIPS)
 async function runCode(language, code, stdin = '', appendSql = '') {
+  if (language === 'lexyacc') {
+    return runLexYacc(code, stdin);
+  }
+
   // MIPS → run locally via SPIM
   if (language === 'mips') {
     return runMips(code, stdin);
@@ -400,7 +479,7 @@ exports.submitCode = async (req, res) => {
     // Use the language-specific driver code when solving in an extra language.
     const useVariant = variant && language !== question.language;
     // SQL never uses driver code (table setup comes from the test cases).
-    const noDriver = language === 'sql';
+    const noDriver = language === 'sql' || language === 'lexyacc';
     const pre  = noDriver ? '' : ((useVariant ? variant.driverPreCode  : question.driverPreCode)  || '').trim();
     const post = noDriver ? '' : ((useVariant ? variant.driverPostCode : question.driverPostCode) || '').trim();
     if (pre || post) {

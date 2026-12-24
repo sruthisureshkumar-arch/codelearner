@@ -10,9 +10,17 @@ const plagiarismRoutes  = require('./routes/plagiarismRoutes');
 const authRoutes        = require('./routes/authRoutes');
 const courseRoutes      = require('./routes/courseRoutes');
 const sessionRoutes     = require('./routes/sessionRoutes');
+const monitorRoutes     = require('./routes/monitorRoutes');
 
 const app = express();
-app.set('trust proxy', 1); // needed for rate-limiter behind proxies / dev server
+// Client IP detection (login guard, rate limiter). By default we trust ONLY the
+// real connection address, so a client can't fake its IP with an X-Forwarded-For
+// header. If the app sits behind nginx / a gateway (or the React dev server on
+// :3000), set TRUST_PROXY=1 in .env so the real client IP is read from that header.
+const trustProxy = process.env.TRUST_PROXY;
+app.set('trust proxy', trustProxy === undefined || trustProxy === '' || trustProxy === 'false'
+  ? false
+  : (/^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy));
 
 // CORS — allow the frontend origin (set FRONTEND_URL in .env)
 const allowedOrigins = (process.env.FRONTEND_URL || '')
@@ -55,6 +63,7 @@ app.use('/api/grades',      gradeRoutes);
 app.use('/api/plagiarism',  plagiarismRoutes);
 app.use('/api/courses',     courseRoutes);
 app.use('/api/sessions',    sessionRoutes);
+app.use('/api/monitor',     monitorRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

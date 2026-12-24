@@ -47,7 +47,18 @@ const LANGUAGES = [
   { value: 'ruby',       label: 'Ruby' },
   { value: 'sql',        label: 'SQL' },
   { value: 'flex',       label: 'Flex/Lex' },
+  { value: 'lexyacc',    label: 'Lex + Yacc' },
 ];
+
+// Lex + Yacc: both files live in one string, split by this marker line
+const LY_MARK = '//=====YACC=====';
+const LY_RE   = /^[ \t]*\/\/={3,}YACC={3,}[ \t]*\r?$/m;
+const splitLY = (code) => {
+  const m = LY_RE.exec(code || '');
+  if (!m) return { lex: code || '', yacc: '' };
+  return { lex: code.slice(0, m.index).replace(/\n$/, ''), yacc: code.slice(m.index + m[0].length).replace(/^\n/, '') };
+};
+const joinLY = (lex, yacc) => `${lex}\n${LY_MARK}\n${yacc}`;   // exact inverse of splitLY
 
 const LANG_LABEL = Object.fromEntries(LANGUAGES.map(l => [l.value, l.label]));
 
@@ -61,6 +72,7 @@ const PLACEHOLDERS = {
   csharp:     'using System;\n\nclass Solution {\n    static void Main() {\n        // your code here\n    }\n}',
   ruby:       'def solution\n  # your code here\nend\n\nsolution',
   flex:       '%option noyywrap\n%%\n[a-zA-Z]+  { printf("WORD: %s\\n", yytext); }\n[0-9]+     { printf("NUM: %s\\n", yytext); }\n\\n         { }\n.          { }\n%%\nint main() {\n    yylex();\n    return 0;\n}',
+  lexyacc:    '%{\n#include <stdio.h>\n#include "y.tab.h"\n%}\n%%\n[0-9]+    { return NUM; }\n[+*()\\n-] { return yytext[0]; }\n[ \\t]     ;\n.         { return yytext[0]; }\n%%\n\n' + LY_MARK + '\n%{\n#include <stdio.h>\nint yylex(void);\nvoid yyerror(const char *s);\n%}\n%token NUM\n%%\nline : expr \'\\n\' { printf("Valid\\n"); }\n     ;\nexpr : expr \'+\' NUM\n     | NUM\n     ;\n%%\nvoid yyerror(const char *s) { printf("Invalid\\n"); }\nint main() { yyparse(); return 0; }',
 };
 
 const s = {
@@ -109,7 +121,7 @@ const CodeEditor = ({ question, studentId, studentUsername, courseId, hideTestCa
     const v = l !== primaryLang ? variants.find(x => x.language === l) : null;
     const base = v || question;
     // SQL has no driver code — never show leftover pre/post code for it
-    return l === 'sql' ? { ...base, driverPreCode: '', driverPostCode: '' } : base;
+    return (l === 'sql' || l === 'lexyacc') ? { ...base, driverPreCode: '', driverPostCode: '' } : base;
   };
   // Primary language keeps the original draft key so existing drafts survive
   const keyFor = (l) => (!l || l === primaryLang) ? `code_draft_${question._id}` : `code_draft_${question._id}_${l}`;
@@ -129,6 +141,7 @@ const CodeEditor = ({ question, studentId, studentUsername, courseId, hideTestCa
   // language's code under the new language's key.
   const changeLang = (l) => { setLang(l); setCode(loadDraft(l)); setResult(null); };
   const [running, setRunning]   = useState(false);
+  const [lyTab, setLyTab]       = useState('l');   // Lex+Yacc: 'l' = scanner.l, 'y' = parser.y
   const [result, setResult]     = useState(null);
   const [revealed, setRevealed] = useState(false);
   const [attemptsLeft, setAttemptsLeft] = useState(null); // null = unlimited or unknown
@@ -220,10 +233,28 @@ const CodeEditor = ({ question, studentId, studentUsername, courseId, hideTestCa
           </pre>
         )}
 
+        {/* Lex + Yacc: two file tabs, stored together in `code` */}
+        {lang === 'lexyacc' && (
+          <div role="tablist" aria-label="Lex and Yacc files" style={{ display: 'flex', background: '#181825', borderBottom: '1px solid #313244' }}>
+            {[['l', 'scanner.l (Lex)'], ['y', 'parser.y (Yacc)']].map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={lyTab === id} onClick={() => setLyTab(id)}
+                style={{ padding: '7px 16px', border: 'none', cursor: 'pointer', fontSize: 12, fontFamily: 'monospace',
+                  background: lyTab === id ? '#1e1e2e' : 'transparent', color: lyTab === id ? '#cdd6f4' : '#9399b2',
+                  borderBottom: lyTab === id ? '2px solid #89b4fa' : '2px solid transparent' }}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Editable student section — seamlessly continues */}
         <textarea
-          value={code}
-          onChange={e => setCode(e.target.value)}
+          value={lang === 'lexyacc' ? splitLY(code)[lyTab === 'l' ? 'lex' : 'yacc'] : code}
+          onChange={e => {
+            if (lang !== 'lexyacc') return setCode(e.target.value);
+            const p = splitLY(code);
+            setCode(lyTab === 'l' ? joinLY(e.target.value, p.yacc) : joinLY(p.lex, e.target.value));
+          }}
           placeholder={lang ? (PLACEHOLDERS[lang] || '// write your solution here') : '// select a language above'}
           aria-label={`Code editor for ${question.title}${lang ? ` — ${LANG_LABEL[lang] || lang}` : ''}`}
           aria-multiline="true"

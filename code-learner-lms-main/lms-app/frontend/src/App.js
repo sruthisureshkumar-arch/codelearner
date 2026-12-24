@@ -5,16 +5,37 @@ import Login from './pages/Login';
 import TeacherDashboard from './pages/TeacherDashboard';
 import StudentDashboard from './pages/StudentDashboard';
 
+// A random id kept in this browser. Sent with every request so the server can
+// tell lab computers apart (used by the multiple-login detection).
+// Uses getRandomValues, which — unlike crypto.randomUUID — also works over plain
+// http:// on a lab network.
+function getDeviceId() {
+  try {
+    let id = localStorage.getItem('device_id');
+    if (!id || !/^[A-Za-z0-9-]{8,64}$/.test(id)) {
+      const b = new Uint8Array(16);
+      (window.crypto || window.msCrypto).getRandomValues(b);
+      id = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem('device_id', id);
+    }
+    return id;
+  } catch { return ''; }
+}
+axios.defaults.headers.common['X-Device-Id'] = getDeviceId();
+
 function App() {
   const [auth, setAuth] = useState(null);
   const [checking, setChecking] = useState(true);
+  const [notice, setNotice] = useState(''); // why the user was signed out (shown on the login page)
 
-  // Auto-logout when any request gets a 401 (expired/invalid token)
+  // Auto-logout when any request gets a 401 (expired/invalid token, or the login
+  // was ended: logged out elsewhere, ended by the teacher, system taken over…)
   useEffect(() => {
     const id = axios.interceptors.response.use(
       res => res,
       err => {
-        if (err.response?.status === 401) {
+        if (err.response?.status === 401 && !String(err.config?.url || '').includes('/auth/login')) {
+          if (localStorage.getItem('token')) setNotice(err.response?.data?.error || '');
           localStorage.removeItem('token');
           localStorage.removeItem('user');
           delete axios.defaults.headers.common['Authorization'];
@@ -25,6 +46,14 @@ function App() {
     );
     return () => axios.interceptors.response.eject(id);
   }, []);
+
+  // Heartbeat: tells the server this login is still in use (keeps it "active"
+  // for the multiple-login check, and notices if the login was ended).
+  useEffect(() => {
+    if (!auth) return;
+    const t = setInterval(() => { axios.get('/api/auth/me').catch(() => {}); }, 30000);
+    return () => clearInterval(t);
+  }, [auth]);
   const [courses, setCourses] = useState([]);
   const [activeCourseCode, setActiveCourseCode] = useState(null);
 
@@ -69,6 +98,7 @@ function App() {
   }, [fetchCourses]);
 
   const handleLogin = ({ token, user }) => {
+    setNotice('');
     localStorage.setItem('token', token);
     localStorage.setItem('user', JSON.stringify(user));
     axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
@@ -76,7 +106,10 @@ function App() {
     fetchCourses(user);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    // Tell the server first, so this computer is free for the next student right away
+    try { await axios.post('/api/auth/logout'); } catch (_) { /* already ended / offline */ }
+    setNotice('');
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     delete axios.defaults.headers.common['Authorization'];
@@ -94,7 +127,7 @@ function App() {
   }
 
   if (!auth) {
-    return <Login onLogin={handleLogin} />;
+    return <Login onLogin={handleLogin} notice={notice} />;
   }
 
   const { user } = auth;

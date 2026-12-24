@@ -4,7 +4,7 @@ const Question = require('../models/Question');
 // - Flex/Lex and SQL can never be an extra language: their questions are
 //   specific to that language (lexer rules / table setup).
 // - A question whose main language is Flex or SQL gets no extra languages.
-const NO_EXTRA_LANGS = ['flex', 'sql'];
+const NO_EXTRA_LANGS = ['flex', 'lexyacc', 'sql'];
 function cleanVariants(primaryLang, variants) {
   if (!Array.isArray(variants) || NO_EXTRA_LANGS.includes(primaryLang)) return [];
   const seen = new Set([primaryLang]);
@@ -142,7 +142,7 @@ exports.importQuestions = async (req, res) => {
     for (const q of incoming) {
       if (!q || !str(q.title).trim()) return res.status(400).json({ error: 'Every question needs a title.' });
       const language = str(q.language) || 'c';
-      const isSql = language === 'sql';
+      const isSql = language === 'sql' || language === 'lexyacc';   // no driver code for these
       // Model answers are never imported (exports don't contain them) — add them in the Answer tab.
       const doc = await Question.create({
         title:          str(q.title).trim(),

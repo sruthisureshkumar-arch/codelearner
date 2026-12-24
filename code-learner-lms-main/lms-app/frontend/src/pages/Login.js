@@ -4,7 +4,7 @@ import axios from 'axios';
 const inputStyle = { width: '100%', padding: '9px 12px', border: '1px solid #ced4da', borderRadius: 4, fontSize: 14, boxSizing: 'border-box' };
 const labelStyle = { display: 'block', fontSize: 13, fontWeight: 500, color: '#333', marginBottom: 6 };
 
-const Login = ({ onLogin }) => {
+const Login = ({ onLogin, notice = '' }) => {
   const [mode, setMode]         = useState('login'); // 'login' | 'register'
   const [role, setRole]         = useState('student');
   const [username, setUsername] = useState('');
@@ -134,6 +134,12 @@ const Login = ({ onLogin }) => {
                 ))}
               </div>
             </fieldset>
+
+            {notice && !error && (
+              <div role="status" style={{ background: '#fff8e1', border: '1px solid #ffe08a', borderRadius: 4, padding: '10px 14px', marginBottom: 18, fontSize: 13, color: '#664d03' }}>
+                {notice}
+              </div>
+            )}
 
             {error && (
               <div role="alert" aria-live="assertive" style={{ background: '#fdf2f2', border: '1px solid #f5c6cb', borderRadius: 4, padding: '10px 14px', marginBottom: 18, fontSize: 13, color: '#842029' }}>

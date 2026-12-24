@@ -39,7 +39,14 @@ const LANGUAGES = [
   { value: 'ruby',       label: 'Ruby' },
   { value: 'sql',        label: 'SQL' },
   { value: 'flex',       label: 'Flex/Lex' },
+  { value: 'lexyacc',    label: 'Lex + Yacc' },
 ];
+
+// Languages with no driver code, and languages that can't have extra variants
+const noDriver   = (l) => l === 'sql' || l === 'lexyacc';
+const noVariants = (l) => l === 'sql' || l === 'flex' || l === 'lexyacc';
+// Lex + Yacc keeps both files in one string, split by this marker line
+const LEXYACC_MARKER = '//=====YACC=====';
 
 const PLACEHOLDERS = {
   mips:       '# MIPS Assembly starter\n.data\n    # data section\n\n.text\nmain:\n    # your code here\n\n    li $v0, 10\n    syscall',
@@ -52,6 +59,7 @@ const PLACEHOLDERS = {
   ruby:       '# Ruby starter\ndef solution\n  # your code here\nend\n\nsolution',
   sql:        '-- SQL starter\nSELECT * FROM table_name\nWHERE condition;',
   flex:       '%option noyywrap\n%%\n/* match pattern  { action } */\n[a-zA-Z]+  { printf("WORD: %s\\n", yytext); }\n[0-9]+     { printf("NUM: %s\\n", yytext); }\n\\n         { /* skip newlines */ }\n.          { /* skip other chars */ }\n%%\nint main() {\n    yylex();\n    return 0;\n}',
+  lexyacc:    '%{\n#include <stdio.h>\n#include "y.tab.h"\n%}\n%%\n[0-9]+    { return NUM; }\n[+*()\\n-] { return yytext[0]; }\n[ \\t]     ;\n.         { return yytext[0]; }\n%%\n' + '\n//=====YACC=====\n' + '%{\n#include <stdio.h>\nint yylex(void);\nvoid yyerror(const char *s);\n%}\n%token NUM\n%%\nline : expr \'\\n\' { printf("Valid\\n"); }\n     ;\nexpr : expr \'+\' NUM\n     | NUM\n     ;\n%%\nvoid yyerror(const char *s) { printf("Invalid\\n"); }\nint main() { yyparse(); return 0; }',
 };
 
 /* Example hints for the locked driver code boxes — one per language (SQL has none) */
@@ -81,7 +89,7 @@ const exportQuestionObj = (q) => ({
   maxAttempts: q.maxAttempts || 0,
   hideTestCases: !!q.hideTestCases,
   placeholderCode: q.placeholderCode || '',
-  ...(q.language === 'sql' ? {} : { driverPreCode: q.driverPreCode || '', driverPostCode: q.driverPostCode || '' }),
+  ...(noDriver(q.language) ? {} : { driverPreCode: q.driverPreCode || '', driverPostCode: q.driverPostCode || '' }),
   variants: (q.variants || []).map(v => ({
     language: v.language, placeholderCode: v.placeholderCode || '',
     driverPreCode: v.driverPreCode || '', driverPostCode: v.driverPostCode || '',
@@ -158,6 +166,7 @@ const Sidebar = ({ active, setActive, activeCourse }) => {
     { id: 'pool',        label: 'Question pool',      icon: '📦', requiresCourse: true },
     { id: 'grades',      label: 'Gradebook',          icon: '📊', requiresCourse: true },
     { id: 'plagiarism',  label: 'Plagiarism check',   icon: '🔍', requiresCourse: true },
+    { id: 'monitor',     label: 'Login monitor',      icon: '🛡️', requiresCourse: false },
     { id: 'courses',     label: 'My courses',          icon: '🏫', requiresCourse: false },
   ];
   return (
@@ -390,9 +399,9 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
     setSaving(true);
     try {
       // The primary language can't also be an extra variant
-      const isSql = language === 'sql';
-      const noExtras = isSql || language === 'flex';
-      const cleanVariants = noExtras ? [] : variants.filter(v => v.language !== language && v.language !== 'flex' && v.language !== 'sql');
+      const isSql = noDriver(language);
+      const noExtras = noVariants(language);
+      const cleanVariants = noExtras ? [] : variants.filter(v => v.language !== language && !noVariants(v.language));
       const res = await axios.put(`/api/questions/${q._id}`, { placeholderCode: placeholder, driverPreCode: isSql ? '' : preCode, driverPostCode: isSql ? '' : postCode, language, variants: cleanVariants });
       if (isSql) { setPreCode(''); setPostCode(''); }
       setVariants(res.data.variants || []);
@@ -550,8 +559,8 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
               const nl = e.target.value;
               setLanguage(nl);
               if (!placeholder.trim()) setPlaceholder(PLACEHOLDERS[nl] || '');
-              if (nl === 'sql') { setPreCode(''); setPostCode(''); } // SQL has no driver code
-              if (nl === 'sql' || nl === 'flex') setVariants([]);   // SQL / Flex questions have no extra languages
+              if (noDriver(nl)) { setPreCode(''); setPostCode(''); } // SQL / Lex+Yacc have no driver code
+              if (noVariants(nl)) setVariants([]);   // SQL / Flex / Lex+Yacc questions have no extra languages
             }} style={{ ...s.input, width: 220 }}>
               {LANGUAGES.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}
             </select>
@@ -561,11 +570,13 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
           <div style={{ background: '#f0f4ff', border: '1px solid #c5d5f5', borderRadius: 4, padding: '8px 12px', fontSize: 12, color: '#555', marginBottom: 14 }}>
             {language === 'sql'
               ? <>💡 SQL questions have no driver code. Students write only the query; the table setup (<code>CREATE TABLE</code> / <code>INSERT</code>) comes from the <strong>Test cases</strong> tab.</>
+              : language === 'lexyacc'
+              ? <>💡 Lex + Yacc: students get two tabs — <code>scanner.l</code> and <code>parser.y</code>. Write the starter for both below, separating them with a line containing <code>{LEXYACC_MARKER}</code>. The program is built with flex + bison + gcc; the <strong>stdout</strong> of the parser is compared with the expected output of each test case. No driver code.</>
               : <>💡 Students see a split editor — <strong>Pre-code</strong> and <strong>Post-code</strong> are locked (like LeetCode driver code). Only the <strong>Student code</strong> section is editable.</>}
           </div>
 
           {/* Pre-code (locked) — not for SQL */}
-          {language !== 'sql' && (
+          {!noDriver(language) && (
           <div style={{ marginBottom: 10 }}>
             <label htmlFor={`pre-code-${q._id}`} style={{ ...s.label, color: '#666' }}>🔒 Pre-code <span style={{ fontWeight: 400, color: '#888' }}>(locked — shown above student's editor)</span></label>
             <textarea id={`pre-code-${q._id}`} value={preCode} onChange={e => setPreCode(e.target.value)} style={{ ...s.input, ...s.mono, height: 100, resize: 'vertical', background: '#f0f0f0', color: '#555' }} placeholder={driverHint(language, 'pre')} />
@@ -581,7 +592,7 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
           </div>
 
           {/* Post-code (locked) — not for SQL */}
-          {language !== 'sql' && (
+          {!noDriver(language) && (
           <div style={{ marginBottom: 14 }}>
             <label htmlFor={`post-code-${q._id}`} style={{ ...s.label, color: '#666' }}>🔒 Post-code <span style={{ fontWeight: 400, color: '#888' }}>(locked — shown below student's editor)</span></label>
             <textarea id={`post-code-${q._id}`} value={postCode} onChange={e => setPostCode(e.target.value)} style={{ ...s.input, ...s.mono, height: 80, resize: 'vertical', background: '#f0f0f0', color: '#555' }} placeholder={driverHint(language, 'post')} />
@@ -589,21 +600,21 @@ const QuestionCard = ({ q, index, onUpdate, onToggleVisibility, onRemove, sessio
           )}
 
           {/* Additional languages (not for SQL / Flex — those questions are language-specific) */}
-          {language !== 'sql' && language !== 'flex' && (
+          {!noVariants(language) && (
             <fieldset style={{ border: '1px solid #dee2e6', borderRadius: 6, padding: '12px 14px', margin: '0 0 16px' }}>
               <legend style={{ ...s.label, padding: '0 6px', marginBottom: 0 }}>🌐 Also allow solving in…</legend>
               <div style={{ fontSize: 12, color: '#666', marginBottom: 10 }}>
                 Tick extra languages students may choose. Test cases are shared, so use stdin/stdout. Give each language its own starter and driver code.
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', marginBottom: variants.length ? 12 : 0 }}>
-                {LANGUAGES.filter(l => l.value !== language && l.value !== 'sql' && l.value !== 'flex').map(l => (
+                {LANGUAGES.filter(l => l.value !== language && !noVariants(l.value)).map(l => (
                   <label key={l.value} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
                     <input type="checkbox" checked={hasVariant(l.value)} onChange={() => toggleVariant(l.value)} />
                     {l.label}
                   </label>
                 ))}
               </div>
-              {variants.filter(v => v.language !== language && v.language !== 'flex').map(v => (
+              {variants.filter(v => v.language !== language && !noVariants(v.language)).map(v => (
                 <div key={v.language} style={{ border: '1px solid #e3e6ea', borderRadius: 6, padding: 10, marginBottom: 10, background: '#fafbfc' }}>
                   <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8, color: '#0f6cbf' }}>{LANGUAGES.find(l => l.value === v.language)?.label || v.language}</div>
                   <label htmlFor={`v-pre-${q._id}-${v.language}`} style={{ ...s.label, color: '#666' }}>🔒 Pre-code</label>
@@ -1177,9 +1188,9 @@ const QuestionPoolView = ({ courseId, sessions }) => {
               <input value={form.topic} onChange={e => setForm({ ...form, topic: e.target.value })} style={s.input} placeholder="e.g. Arrays" list="pool-topics" />
               <datalist id="pool-topics">{allTopics.map(t => <option key={t} value={t} />)}</datalist>
             </div>
-            {form.language !== 'sql' && <div style={{ marginBottom: 10 }}><label style={s.label}>🔒 Pre-code</label><textarea value={form.driverPreCode} onChange={e => setForm({ ...form, driverPreCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 70, resize: 'vertical', background: '#f0f0f0' }} placeholder={driverHint(form.language, 'pre')} /></div>}
+            {!noDriver(form.language) && <div style={{ marginBottom: 10 }}><label style={s.label}>🔒 Pre-code</label><textarea value={form.driverPreCode} onChange={e => setForm({ ...form, driverPreCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 70, resize: 'vertical', background: '#f0f0f0' }} placeholder={driverHint(form.language, 'pre')} /></div>}
             <div style={{ marginBottom: 10 }}><label style={s.label}>✏️ Student code</label><textarea value={form.placeholderCode} onChange={e => setForm({ ...form, placeholderCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 90, resize: 'vertical' }} /></div>
-            {form.language !== 'sql' ? <div style={{ marginBottom: 16 }}><label style={s.label}>🔒 Post-code</label><textarea value={form.driverPostCode} onChange={e => setForm({ ...form, driverPostCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 60, resize: 'vertical', background: '#f0f0f0' }} placeholder={driverHint(form.language, 'post')} /></div> : <div style={{ marginBottom: 16, fontSize: 12, color: '#666' }}>💡 SQL has no driver code — table setup comes from the test cases.</div>}
+            {!noDriver(form.language) ? <div style={{ marginBottom: 16 }}><label style={s.label}>🔒 Post-code</label><textarea value={form.driverPostCode} onChange={e => setForm({ ...form, driverPostCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 60, resize: 'vertical', background: '#f0f0f0' }} placeholder={driverHint(form.language, 'post')} /></div> : <div style={{ marginBottom: 16, fontSize: 12, color: '#666' }}>💡 {form.language === 'lexyacc' ? <>No driver code. Put both files in the starter, separated by a line <code>{LEXYACC_MARKER}</code>.</> : 'SQL has no driver code — table setup comes from the test cases.'}</div>}
             <button type="submit" disabled={saving} style={s.btnBlue}>{saving ? 'Saving…' : 'Add to pool'}</button>
           </form>
         </div>
@@ -1239,6 +1250,108 @@ const QuestionPoolView = ({ courseId, sessions }) => {
           ))}
         </div>
       )}
+    </div>
+  );
+};
+
+/* ── Login monitor: who is logged in where, and blocked / suspicious logins ── */
+const ALERT_LABELS = {
+  SAME_STUDENT_OTHER_SYSTEM:     'Same student, two systems',
+  DIFFERENT_STUDENT_SAME_SYSTEM: 'Two students, one system',
+  TOKEN_ON_OTHER_SYSTEM:         'Login used from another system',
+};
+const MonitorView = () => {
+  const [data, setData]     = useState({ logins: [], windowSec: 180, mode: 'enforce' });
+  const [alerts, setAlerts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError]   = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const [l, a] = await Promise.all([axios.get('/api/monitor/logins'), axios.get('/api/monitor/alerts?limit=100')]);
+      setData(l.data); setAlerts(a.data); setError('');
+    } catch (e) { setError(e.response?.data?.error || e.message); }
+    finally { setLoading(false); }
+  }, []);
+  useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]);
+
+  const endLogin = async (r) => {
+    if (!window.confirm(`End ${r.name || r.username}'s login? They will be signed out and can log in again.`)) return;
+    try { await axios.post(`/api/monitor/logins/${r._id}/end`); load(); } catch (e) { alert(e.response?.data?.error || e.message); }
+  };
+  const clearAlerts = async () => {
+    if (!window.confirm('Clear all login alerts?')) return;
+    try { await axios.post('/api/monitor/alerts/clear'); load(); } catch (e) { alert(e.response?.data?.error || e.message); }
+  };
+  const ago = (d) => { const s = Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 1000)); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+  const th = { padding: '10px 14px', textAlign: 'left', borderBottom: '1px solid #dee2e6', fontSize: 12, color: '#555', background: '#f8f9fa' };
+  const td = { padding: '10px 14px', borderBottom: '1px solid #f0f0f0', fontSize: 13, verticalAlign: 'top' };
+
+  const modeNote = { enforce: null,
+    alert: 'Guard is in ALERT-ONLY mode (LOGIN_GUARD=alert): suspicious logins are recorded but not blocked.',
+    off: 'The login guard is OFF (LOGIN_GUARD=off): nothing is checked or recorded.' }[data.mode];
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, color: '#333' }}>Login monitor</h1>
+        <button onClick={load} style={s.btnGray}>↻ Refresh</button>
+      </div>
+      <div style={{ fontSize: 13, color: '#666', background: '#f0f4ff', border: '1px solid #c5d5f5', borderRadius: 6, padding: '7px 12px', marginBottom: 16 }}>
+        🛡️ A student can only be logged in on one system, and a system can only have one student logged in. A student counts as logged in until they log out or go quiet for {Math.round(data.windowSec / 60)} minutes. Updates every 10 seconds.
+      </div>
+      {modeNote && <div role="status" style={{ background: '#fff3cd', border: '1px solid #ffe08a', borderRadius: 6, padding: '8px 12px', marginBottom: 16, fontSize: 13, color: '#664d03' }}>{modeNote}</div>}
+      {error && <div role="alert" style={{ background: '#fdf2f2', border: '1px solid #f5c6cb', borderRadius: 6, padding: '8px 12px', marginBottom: 16, fontSize: 13, color: '#842029' }}>{error}</div>}
+
+      <div style={{ background: '#fff', borderRadius: 6, border: '1px solid #dee2e6', marginBottom: 24, overflow: 'hidden' }}>
+        <div style={{ background: '#0f6cbf', padding: '12px 18px' }}><h2 style={{ margin: 0, color: '#fff', fontSize: 16, fontWeight: 600 }}>Students logged in now ({data.logins.length})</h2></div>
+        {loading ? <div style={{ padding: 24, color: '#666' }}>Loading…</div> : data.logins.length === 0 ? (
+          <div style={{ padding: 24, color: '#888', textAlign: 'center' }}>No students are logged in right now.</div>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead><tr>{['Student', 'IP address', 'Browser ID', 'Logged in', 'Last seen', ''].map(h => <th key={h} style={th}>{h}</th>)}</tr></thead>
+              <tbody>{data.logins.map(r => (
+                <tr key={r._id} style={{ background: r.sharedWith.length ? '#fff8e1' : '#fff' }}>
+                  <td style={td}>
+                    <strong>{r.name || r.username}</strong> <span style={{ color: '#888' }}>({r.username})</span>
+                    {r.sharedWith.length > 0 && <div style={{ fontSize: 11, color: '#856404', marginTop: 3 }}>⚠ same system as {r.sharedWith.join(', ')}</div>}
+                  </td>
+                  <td style={{ ...td, fontFamily: 'monospace' }}>{r.ip || '—'}</td>
+                  <td style={{ ...td, fontFamily: 'monospace', color: '#666' }} title={r.deviceId}>{r.deviceId ? r.deviceId.slice(0, 8) + '…' : '—'}</td>
+                  <td style={td}>{ago(r.createdAt)}</td>
+                  <td style={td}>{r.idleSec}s ago</td>
+                  <td style={td}><button onClick={() => endLogin(r)} style={{ ...s.btnRed, padding: '4px 10px', fontSize: 12 }}>End login</button></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div style={{ background: '#fff', borderRadius: 6, border: '1px solid #dee2e6', overflow: 'hidden' }}>
+        <div style={{ background: '#b02a37', padding: '12px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <h2 style={{ margin: 0, color: '#fff', fontSize: 16, fontWeight: 600 }}>Blocked &amp; suspicious logins ({alerts.length})</h2>
+          {alerts.length > 0 && <button onClick={clearAlerts} style={{ background: 'rgba(255,255,255,0.2)', border: 'none', color: '#fff', borderRadius: 4, padding: '4px 10px', cursor: 'pointer', fontSize: 12 }}>Clear</button>}
+        </div>
+        {alerts.length === 0 ? <div style={{ padding: 24, color: '#888', textAlign: 'center' }}>Nothing suspicious so far. ✓</div> : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead><tr>{['When', 'What happened', 'Who tried', 'From', 'Already active', 'Result'].map(h => <th key={h} style={th}>{h}</th>)}</tr></thead>
+              <tbody>{alerts.map(a => (
+                <tr key={a._id}>
+                  <td style={td}>{ago(a.updatedAt)}{a.count > 1 && <div style={{ fontSize: 11, color: '#888' }}>{a.count} attempts</div>}</td>
+                  <td style={td}>{ALERT_LABELS[a.type] || a.type}</td>
+                  <td style={td}><strong>{a.attemptedName || a.attemptedUsername}</strong> <span style={{ color: '#888' }}>({a.attemptedUsername})</span></td>
+                  <td style={{ ...td, fontFamily: 'monospace' }}>{a.ip}{a.deviceId ? <div style={{ color: '#888' }}>{a.deviceId.slice(0, 8)}…</div> : null}</td>
+                  <td style={td}>{a.otherUsername ? <><strong>{a.otherName || a.otherUsername}</strong> <span style={{ color: '#888' }}>({a.otherUsername})</span><div style={{ fontFamily: 'monospace', color: '#888' }}>{a.otherIp}</div></> : '—'}</td>
+                  <td style={td}><span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, fontWeight: 600, background: a.blocked ? '#f8d7da' : '#fff3cd', color: a.blocked ? '#721c24' : '#856404' }}>{a.blocked ? 'Blocked' : 'Allowed (alert only)'}</span></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 };
@@ -1431,7 +1544,7 @@ const AddQuestionForm = ({ sessionId, courseId, onAdded, onCancel }) => {
         <div style={{ background: '#f0f4ff', border: '1px solid #c5d5f5', borderRadius: 4, padding: '8px 12px', fontSize: 12, color: '#555', marginBottom: 10 }}>
           💡 Pre-code and Post-code are locked for students (like LeetCode driver code). Only the student code section is editable.
         </div>
-        {form.language !== 'sql' && (
+        {!noDriver(form.language) && (
         <div style={{ marginBottom: 10 }}>
           <label style={s.label}>🔒 Pre-code <span style={{ fontWeight: 400, color: '#888' }}>(locked, shown above editor)</span></label>
           <textarea value={form.driverPreCode} onChange={e => setForm({ ...form, driverPreCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 80, resize: 'vertical', background: '#f0f0f0', color: '#555' }} placeholder={driverHint(form.language, 'pre')} />
@@ -1441,7 +1554,7 @@ const AddQuestionForm = ({ sessionId, courseId, onAdded, onCancel }) => {
           <label style={s.label}>✏️ Student code <span style={{ fontWeight: 400, color: '#888' }}>(editable starting point)</span></label>
           <textarea value={form.placeholderCode} onChange={e => setForm({ ...form, placeholderCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 100, resize: 'vertical' }} />
         </div>
-        {form.language !== 'sql' && (
+        {!noDriver(form.language) && (
         <div style={{ marginBottom: 12 }}>
           <label style={s.label}>🔒 Post-code <span style={{ fontWeight: 400, color: '#888' }}>(locked, shown below editor)</span></label>
           <textarea value={form.driverPostCode} onChange={e => setForm({ ...form, driverPostCode: e.target.value })} style={{ ...s.input, ...s.mono, height: 60, resize: 'vertical', background: '#f0f0f0', color: '#555' }} placeholder={driverHint(form.language, 'post')} />
@@ -1849,7 +1962,7 @@ const TeacherDashboard = ({ courseId = 'course-001', user, courses = [], activeC
 
   const handleOpenCourse = (code) => { onSwitchCourse(code); setActive('sessions'); };
 
-  const sectionLabels = { sessions: 'Sessions', pool: 'Question pool', grades: 'Gradebook', plagiarism: 'Plagiarism check', courses: 'My courses' };
+  const sectionLabels = { sessions: 'Sessions', pool: 'Question pool', grades: 'Gradebook', plagiarism: 'Plagiarism check', monitor: 'Login monitor', courses: 'My courses' };
 
   return (
     <div style={{ display: 'flex', minHeight: 'calc(100vh - 52px)', background: '#f2f2f2' }}>
@@ -1888,6 +2001,8 @@ const TeacherDashboard = ({ courseId = 'course-001', user, courses = [], activeC
         {active === 'plagiarism' && !noActiveCourse && (
           <><h1 style={{ margin: '0 0 16px', fontSize: 22, fontWeight: 600, color: '#333' }}>Plagiarism Check</h1><PlagiarismView courseId={courseId} /></>
         )}
+
+        {active === 'monitor' && <MonitorView />}
 
         {active === 'courses' && (
           <CoursesView courses={courses} activeCourseCode={activeCourseCode} onSwitchCourse={onSwitchCourse} onCoursesChanged={onCoursesChanged} onOpenCourse={handleOpenCourse} />

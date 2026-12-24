@@ -35,6 +35,11 @@ const STUDENTS = [
 const COURSE = { name: 'CS201 – Programming Lab Demo', description: 'Full demo with all 10 languages.', password: 'lab2024' };
 
 /* ── Helpers ─────────────────────────────────────────────────────────────── */
+// Free this machine's seat so the login guard lets the next student in.
+async function logout(token) {
+  try { await axios.post(`${BASE}/auth/logout`, {}, { headers: { Authorization: `Bearer ${token}` } }); } catch (_) {}
+}
+
 async function registerOrLogin(user) {
   try {
     const r = await axios.post(`${BASE}/auth/register`, user);
@@ -596,7 +601,7 @@ async function run() {
   console.log(`   ✓ Teacher: ${TEACHER.username} / ${TEACHER.password}`);
 
   for (const s of STUDENTS) {
-    await registerOrLogin(s);
+    await logout(await registerOrLogin(s));
     console.log(`   ✓ Student: ${s.username} / ${s.password}  (roll: ${s.rollNumber})`);
   }
 
@@ -629,8 +634,9 @@ async function run() {
       console.log(`   ✓ Enrolled ${s.username}`);
     } catch (e) {
       if (e.response?.status === 409) console.log(`   ↺ ${s.username} already enrolled`);
-      else throw e;
+      else { await logout(studentToken); throw e; }
     }
+    await logout(studentToken);
   }
 
   const cid = course.code;
